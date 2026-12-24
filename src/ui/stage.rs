@@ -2,7 +2,10 @@
 
 use super::theme::*;
 use super::widgets::{clock, percent, play_button, slider_row};
-use super::{App, preview::Look};
+use super::{
+    App,
+    preview::{Look, RESTING},
+};
 use crate::visual::schedule::FPS;
 use eframe::egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Shape, Stroke,
@@ -68,7 +71,7 @@ impl App {
         let frame = if self.player.is_playing() {
             (self.player.seconds() * f64::from(FPS)) as u32
         } else {
-            look.resting_frame()
+            RESTING
         };
         let up_to_date = self
             .drawn
@@ -98,7 +101,11 @@ impl App {
                         .font(display(21.0))
                         .color(colors().ink),
                 );
-                self.sleep_menu(ui);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    self.sleep_menu(ui);
+                    self.veil_menu(ui);
+                });
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.allocate_ui(vec2(250.0, 30.0), |ui| {

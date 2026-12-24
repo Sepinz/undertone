@@ -2,8 +2,10 @@
 //! preview and the exported video are the same picture.
 
 pub mod backdrop;
+pub mod photos;
 pub mod renderer;
 pub mod schedule;
+pub mod show;
 pub mod text;
 pub mod tone_color;
 

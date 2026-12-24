@@ -106,6 +106,19 @@ pub const THEMES: &[Theme] = &[
             "My life is full",
         ],
     },
+    // A wish with a plan for what may get in the way does better than a wish alone.
+    Theme {
+        name: "Small steps",
+        lines: &[
+            "I know what I want",
+            "I can see myself there",
+            "If I feel tired, I still take one small step",
+            "If I feel like waiting, I start with two minutes",
+            "If I slip, I begin again right away",
+            "If I doubt myself, I remember how far I have come",
+            "Every small step counts",
+        ],
+    },
 ];
 
 /// `text` with the theme's lines after it, leaving out the ones already there.

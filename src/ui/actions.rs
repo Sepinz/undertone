@@ -60,6 +60,10 @@ impl App {
                     self.set_backdrop(path);
                 }
             }
+            Action::PickPhotos => {
+                let picked = dialog.add_filter("Photos", PICTURES).pick_files();
+                self.add_photos(picked.unwrap_or_default());
+            }
             Action::Record => self.start_recording(ctx),
             Action::Export => self.start_export(dialog, ctx),
         }
@@ -140,7 +144,19 @@ impl App {
     /// Files dropped on the window go where they belong.
     pub(super) fn take_dropped_files(&mut self, ui: &Ui) {
         let dropped = ui.input(|i| i.raw.dropped_files.clone());
-        for path in dropped.iter().map(|file| file.path().to_owned()) {
+        let dropped: Vec<PathBuf> = dropped.iter().map(|file| file.path().to_owned()).collect();
+        let is_photo = |path: &PathBuf| is_one_of(path, PICTURES);
+        // Several pictures at once, or more for a movie that is being made.
+        let making_movie = self.project.picture.backdrop == Backdrop::Photos;
+        let for_movie = making_movie || dropped.iter().filter(|path| is_photo(path)).count() > 1;
+        let (photos, others): (Vec<_>, Vec<_>) = dropped
+            .into_iter()
+            .partition(|path| for_movie && is_photo(path));
+        if !photos.is_empty() {
+            self.add_photos(photos);
+            self.tab = super::Tab::Picture;
+        }
+        for path in others {
             if is_one_of(&path, SOUNDS) {
                 self.add_sound(path);
                 self.tab = super::Tab::Sound;

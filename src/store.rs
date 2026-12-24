@@ -171,8 +171,10 @@ mod tests {
             project.words.source = VoiceSource::File(far.into());
             let kinds = [far, r"C:\sounds\mine.mp3"].map(|p| AmbienceKind::File(p.into()));
             project.ambience = kinds.map(|kind| AmbienceLayer { kind, volume: 0.5 }).into();
+            project.picture.photos = vec![far.into(), r"C:\photos\me.jpg".into()];
             save(&path, &project).unwrap();
             let (opened, left_out) = open(&path).unwrap();
+            assert_eq!(opened.picture.photos.len(), 1, "{far}");
             assert!(left_out, "{far}");
             assert_eq!(opened.ambience.len(), 1, "{far}");
             assert_eq!(opened.words.source, VoiceSource::Spoken);

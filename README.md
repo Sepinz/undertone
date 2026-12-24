@@ -41,6 +41,15 @@ can also start clear and then sink under the sound.
 person. They are an optional download (57 or 158 MB). After that they work without
 the internet, and your words never leave the computer.
 
+**My movie**, on the Picture tab: pick your own photos. They fade slowly into each
+other, with one of your sentences on each. "Kaleidoscope before and after" starts and
+ends the video calmly, up to 8 minutes on each side. "Add a song" plays your music
+underneath. Click a photo to move or remove it.
+
+**Over my screen**, under the clock: your picture and words lie faintly over the main
+screen while you work. Clicks go straight through, and it goes on while Undertone is
+minimized. Click it again to take it away.
+
 **Night look**: the moon at the top makes the window dark. The sleep timer can
 switch it on by itself.
 
@@ -48,13 +57,16 @@ switch it on by itself.
 and stops. It only affects listening in the app, not exported files.
 
 Keys: Space plays, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, Ctrl+E exports.
-You can also drop sounds, pictures and videos on the window.
+You can also drop sounds, pictures and videos on the window. Several pictures at once
+become a movie.
 
 ## Good to know
 
 - Slow breathing and calm sounds have good research behind them. Studies have not
   found that hidden words work better than a placebo, so hear them as a personal
   ritual, not as a treatment.
+- Only dreaming about a goal can make people try less. Also planning for what may get in
+  the way helps a little, which is what the "Small steps" sentences are for.
 - The brain does follow a picture that pulses. Pulsing light with sound has lifted
   people's mood in a study of 262 people, and small studies hint at better sleep. A
   pulse as soft as the one in Undertone has not been tested for that.

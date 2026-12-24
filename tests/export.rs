@@ -335,3 +335,61 @@ fn a_finished_export_is_never_thrown_away() {
     drop(player);
     assert_eq!(std::fs::read(&target).unwrap(), b"old");
 }
+
+/// How bright red, green and blue are in every frame.
+fn colors_of(video: &Path) -> Vec<[u8; 3]> {
+    let seen = Command::new(ffmpeg::find().unwrap())
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .args(["-vf", "scale=1:1:flags=area,format=rgb24"])
+        .args(["-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    seen.as_chunks::<3>().0.to_vec()
+}
+
+#[test]
+fn my_photos_become_a_movie_with_a_kaleidoscope_around_it() {
+    let folder = Folder::new("it's my movie");
+    let photo = |name: &str, color: [u8; 3]| {
+        let path = folder.0.join(name);
+        image::RgbImage::from_pixel(320, 180, image::Rgb(color))
+            .save(&path)
+            .unwrap();
+        path
+    };
+    let mut p = project(Format::Mp4, 1.5);
+    p.words.enabled = false;
+    p.picture.backdrop = Backdrop::Photos;
+    p.picture.photo_seconds = 5.0;
+    p.picture.photos = vec![
+        photo("red.png", [220, 20, 20]),
+        photo("grønn.png", [20, 220, 20]),
+    ];
+    let target = folder.0.join("plain.mp4");
+    export(&p, &target).unwrap();
+    let plain = colors_of(&target);
+    assert_eq!(plain.len(), 2700);
+    // Five seconds each, from the first frame to the last.
+    for (second, red) in [(1, true), (6, false), (11, true), (76, false), (81, true)] {
+        let [r, g, _] = plain[second * 30];
+        assert_eq!(r > g, red, "{second} {r} {g}");
+    }
+    p.picture.framed = true;
+    let target = folder.0.join("framed.mp4");
+    export(&p, &target).unwrap();
+    let framed = colors_of(&target);
+    assert_eq!(framed.len(), 2700, "every frame, and none twice");
+    let is_photo = |[r, g, b]: [u8; 3]| r.max(g) > 170 && b < 60;
+    let photos = framed.iter().filter(|color| is_photo(**color)).count();
+    assert!((600..1500).contains(&photos), "{photos}");
+    assert!(!is_photo(framed[30]) && !is_photo(framed[2690]));
+    assert!(is_photo(framed[1350]), "{:?}", framed[1350]);
+    for (frame, pair) in framed.windows(2).enumerate() {
+        let jump = (0..3).map(|c| pair[0][c].abs_diff(pair[1][c])).max();
+        assert!(jump < Some(20), "{frame} {pair:?}");
+    }
+    let refused = export(&p, &p.picture.photos[0]).unwrap_err().to_string();
+    assert!(refused.contains("overwrite"), "{refused}");
+}

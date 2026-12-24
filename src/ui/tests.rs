@@ -311,6 +311,7 @@ fn the_night_look_is_remembered_and_follows_the_sleep_timer() {
     window.app.settings = Settings {
         night: false,
         night_with_sleep: false,
+        ..Settings::default()
     };
     window.app.dim_for_sleep(&ctx);
     assert!(!window.app.settings.night, "the choice is respected");
@@ -390,4 +391,25 @@ fn undo_never_leaves_the_file_a_window_was_opened_for() {
     window.app.undo();
     assert_eq!(window.app.project, project);
     assert!(!window.app.closing_loses_work());
+}
+
+#[test]
+fn a_movie_of_photos_is_kept_when_another_backdrop_is_tried() {
+    let photo = std::env::temp_dir().join(format!("undertone-ui-{}.png", std::process::id()));
+    image::RgbaImage::new(60, 40).save(&photo).unwrap();
+    let mut window = Window::open("movie", Project::default());
+    window.app.tab = Tab::Picture;
+    window.app.add_photos(vec![photo.clone(); 5]);
+    for framed in [false, true] {
+        window.app.project.picture.framed = framed;
+        window.step(vec![]);
+        assert_eq!(window.app.project.picture.backdrop, Backdrop::Photos);
+    }
+    assert!(window.app.action.is_none(), "photos are there already");
+    window.app.project.picture.backdrop = Backdrop::Stars;
+    window.step(vec![]);
+    window.settle();
+    let kept = store::open_session(&window.session).unwrap();
+    assert_eq!(kept.picture.photos.len(), 5);
+    std::fs::remove_file(photo).unwrap();
 }

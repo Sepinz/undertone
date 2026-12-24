@@ -2,12 +2,12 @@
 
 use super::Shades;
 use super::backdrop::{self, Canvas, Moment, for_each_row};
+use super::photos::{Album, load_cover};
 use super::schedule::{FPS, Schedule, Shown};
 use super::text::{Fonts, TextMask, draw_text};
 use crate::dsp::Rng;
-use crate::model::{Backdrop, Picture};
-use anyhow::{Context, Result};
-use std::path::Path;
+use crate::model::{Backdrop, Picture, TextMode};
+use anyhow::Result;
 
 pub struct Renderer {
     width: usize,
@@ -17,6 +17,7 @@ pub struct Renderer {
     lines: Vec<String>,
     schedule: Schedule,
     still: Option<image::RgbaImage>,
+    album: Option<Album>,
     fonts: Option<Fonts>,
     /// Only the line on screen is kept, not all of them.
     drawn: Option<(usize, TextMask)>,
@@ -34,6 +35,10 @@ impl Renderer {
             Backdrop::Image(path) => Some(load_cover(path, width, height)?),
             _ => None,
         };
+        let album = match &picture.backdrop {
+            Backdrop::Photos => Some(Album::new(&picture.photos, width, height)?),
+            _ => None,
+        };
         Ok(Self {
             width: width as usize,
             height: height as usize,
@@ -42,6 +47,7 @@ impl Renderer {
             picture: picture.clone(),
             shades,
             still,
+            album,
             fonts: Fonts::load(),
             drawn: None,
         })
@@ -56,8 +62,30 @@ impl Renderer {
         self.schedule.fit_film(film_frames);
     }
 
+    /// Repeat after this many frames instead. Only for a picture without words.
+    pub fn set_loop(&mut self, frames: u32) {
+        self.schedule.loop_frames = frames.max(1);
+    }
+
+    /// Takes over photos that `old` has already opened, if they are the same.
+    pub fn reuse(&mut self, old: Self) {
+        if let (Some(new), Some(old)) = (&mut self.album, old.album)
+            && new.is_like(&old)
+        {
+            *new = old;
+        }
+    }
+
+    /// While stopped, show a moment where a line is on screen.
+    pub fn resting_frame(&self) -> u32 {
+        match self.picture.text_mode {
+            TextMode::Faint => self.schedule.slot_frames() / 2,
+            TextMode::Off | TextMode::Flash => 0,
+        }
+    }
+
     /// `film` is the matching frame of the user's own video, if that is the backdrop.
-    pub fn render(&mut self, frame: u32, film: Option<&[u8]>, pixels: &mut [u8]) {
+    pub fn render(&mut self, frame: u32, film: Option<&[u8]>, pixels: &mut [u8]) -> Result<()> {
         debug_assert_eq!(pixels.len(), self.width * self.height * 4);
         let frame = frame % self.schedule.loop_frames;
         let now = Moment {
@@ -93,11 +121,18 @@ impl Renderer {
                 canvas.pixels.copy_from_slice(film);
                 backdrop::relight(&mut canvas);
             }
+            (Backdrop::Photos, ..) => {
+                if let (Some(album), Some(slide)) = (&mut self.album, self.schedule.slide(frame)) {
+                    album.draw(&mut canvas, slide)?;
+                    backdrop::relight(&mut canvas);
+                }
+            }
             _ => backdrop::plain(&mut canvas, shades),
         }
         if let Some(shown) = self.schedule.at(frame) {
             self.write_line(&mut canvas, shown);
         }
+        Ok(())
     }
 
     fn write_line(&mut self, canvas: &mut Canvas, shown: Shown) {
@@ -147,33 +182,9 @@ impl Renderer {
     }
 }
 
-/// Opens a picture and crops it to fill the frame.
-fn load_cover(path: &Path, width: u32, height: u32) -> Result<image::RgbaImage> {
-    let mut reader = image::ImageReader::open(path)
-        .with_context(|| format!("Could not open {}", path.display()))?
-        .with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(1 << 30);
-    reader.limits(limits);
-    let picture = reader
-        .decode()
-        .with_context(|| format!("{} is not a picture this app can read", path.display()))?;
-    let (w, h) = (width + width / 24, height + height / 24);
-    // Crop before scaling: a long thin picture would be enormous at full scale.
-    let (from_w, from_h) = (picture.width(), picture.height());
-    let scale = (f64::from(from_w) / f64::from(w)).min(f64::from(from_h) / f64::from(h));
-    let cut = |side: u32, from: u32| ((f64::from(side) * scale) as u32).clamp(1, from);
-    let (cut_w, cut_h) = (cut(w, from_w), cut(h, from_h));
-    Ok(picture
-        .crop_imm((from_w - cut_w) / 2, (from_h - cut_h) / 2, cut_w, cut_h)
-        .resize_exact(w, h, image::imageops::FilterType::Triangle)
-        .into_rgba8())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::TextMode;
 
     const W: u32 = 160;
     const H: u32 = 90;
@@ -192,7 +203,7 @@ mod tests {
 
     fn frame(r: &mut Renderer, n: u32) -> Vec<u8> {
         let mut pixels = vec![0; (W * H * 4) as usize];
-        r.render(n, None, &mut pixels);
+        r.render(n, None, &mut pixels).unwrap();
         pixels
     }
 
@@ -203,16 +214,6 @@ mod tests {
             .map(|(p, q)| u32::from(p.abs_diff(*q)))
             .sum();
         sum as f32 / one.len() as f32
-    }
-
-    #[test]
-    fn a_very_thin_picture_does_not_eat_the_memory() {
-        let name = format!("undertone-test-{}-thin.png", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        image::RgbaImage::new(1, 30_000).save(&path).unwrap();
-        let cover = load_cover(&path, W, H).unwrap();
-        assert_eq!(cover.dimensions(), (W + W / 24, H + H / 24));
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

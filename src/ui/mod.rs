@@ -6,6 +6,7 @@ mod depth;
 mod export_dialog;
 mod history;
 mod journey;
+mod photos;
 mod picture;
 mod preview;
 mod sleep;
@@ -14,6 +15,7 @@ mod stage;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod veil;
 mod voices;
 mod widgets;
 mod words;
@@ -33,12 +35,14 @@ use eframe::egui::{
     Panel, RichText, ScrollArea, Stroke, TextEdit, TextureHandle, Ui, vec2,
 };
 use history::History;
+use photos::Thumbs;
 use preview::{Look, Preview};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use theme::*;
+use veil::Veil;
 
 /// Wait for a pause in typing before speaking the lines again.
 const SETTLE: Duration = Duration::from_millis(600);
@@ -59,6 +63,7 @@ enum Action {
     PickSound,
     PickVoice,
     PickBackdrop,
+    PickPhotos,
     Record,
     Export,
     SaveAndLeave,
@@ -126,6 +131,9 @@ pub struct App {
     texture: Option<TextureHandle>,
     drawn: Option<(Look, u32)>,
     picture_problem: Option<String>,
+    thumbs: Thumbs,
+    /// The picture lies over the whole screen.
+    veil: Option<Veil>,
 }
 
 impl App {
@@ -189,6 +197,8 @@ impl App {
             texture: None,
             drawn: None,
             picture_problem: None,
+            thumbs: Thumbs::new(wake(ctx)),
+            veil: None,
         }
     }
 
@@ -566,6 +576,7 @@ impl eframe::App for App {
             self.act(action, ui.ctx(), frame);
         }
         self.notice_changes();
+        self.look_after_veil();
         self.plan_next_frame(ui, was_playing);
     }
 

@@ -2,8 +2,9 @@
 
 use super::App;
 use super::theme::*;
+use super::widgets::link_menu;
 use crate::audio::sleep::FADE;
-use eframe::egui::{Color32, RichText, Stroke, Ui, vec2};
+use eframe::egui::Ui;
 use std::time::Duration;
 
 const LENGTHS_MIN: [(u64, &str); 8] = [
@@ -39,30 +40,14 @@ fn label(length: Option<Duration>, left: Option<Duration>) -> String {
 impl App {
     pub(super) fn sleep_menu(&mut self, ui: &mut Ui) {
         let length = self.player.sleep_length();
-        let color = if length.is_some() {
-            colors().sea
-        } else {
-            colors().soft
-        };
         let text = label(length, self.player.sleep_left());
-        ui.scope(|ui| {
-            ui.spacing_mut().button_padding = vec2(0.0, 1.0);
-            let looks = &mut ui.visuals_mut().widgets;
-            for look in [&mut looks.inactive, &mut looks.hovered, &mut looks.active] {
-                look.weak_bg_fill = Color32::TRANSPARENT;
-                look.bg_stroke = Stroke::NONE;
-            }
-            let text = RichText::new(text).size(13.0).color(color).underline();
-            let button = ui.menu_button(text, |ui| self.sleep_choices(ui, length));
-            button
-                .response
-                .on_hover_text("Fades the sound out and stops it while you fall asleep");
+        let hint = "Fades the sound out and stops it while you fall asleep";
+        link_menu(ui, &text, length.is_some(), hint, |ui| {
+            self.sleep_choices(ui, length);
         });
     }
 
     fn sleep_choices(&mut self, ui: &mut Ui, now: Option<Duration>) {
-        // Not the plain look of the button that opened this.
-        ui.set_style(ui.ctx().global_style());
         ui.label(soft("Stop the sound after"));
         let lengths = LENGTHS_MIN.map(|(m, name)| (name, Some(Duration::from_secs(m * 60))));
         for (name, length) in [("Off", None)].into_iter().chain(lengths) {

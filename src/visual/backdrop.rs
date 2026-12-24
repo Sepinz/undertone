@@ -272,7 +272,12 @@ fn dot(canvas: &mut Canvas, (cx, cy): (f32, f32), radius: f32, light: Rgb, brigh
 /// The user's own picture, breathing very slowly in and out. `source` is the
 /// same shape as the canvas and slightly larger.
 pub fn still(canvas: &mut Canvas, source: &image::RgbaImage, now: Moment) {
-    let zoom = 1.0 - 0.04 * (0.5 - 0.5 * now.angle(30.0).cos());
+    zoomed(canvas, source, 0.04 * (0.5 - 0.5 * now.angle(30.0).cos()));
+}
+
+/// The picture with `closer`, a small part of its size, left out around the edge.
+pub fn zoomed(canvas: &mut Canvas, source: &image::RgbaImage, closer: f32) {
+    let zoom = 1.0 - closer;
     let (sw, sh) = (source.width() as f32, source.height() as f32);
     let (step_x, step_y) = (
         (sw - 1.0) * zoom / canvas.width as f32,

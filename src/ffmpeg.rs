@@ -133,18 +133,44 @@ pub enum Codec {
     Mp3,
 }
 
-/// Raw stereo f32 in, finished file out. With `picture`, that video is repeated
-/// under the sound for the whole length.
+/// The finished picture that goes under the sound.
+#[derive(Clone, Copy)]
+pub enum Moving<'p> {
+    /// One video, repeated for the whole length.
+    Loop(&'p Path),
+    /// A text file from `list_of`, played once.
+    List(&'p Path),
+}
+
+/// The videos to play one after another, as ffmpeg wants to read them.
+pub fn list_of<'p>(videos: impl Iterator<Item = &'p Path>) -> Result<String> {
+    let mut list = String::from("ffconcat version 1.0\n");
+    for video in videos {
+        let name = video.to_str().context("That folder name cannot be used.")?;
+        let name = name.replace('\\', "/").replace('\'', "'\\''");
+        list.push_str(&format!("file 'file:{name}'\n"));
+    }
+    Ok(list)
+}
+
+/// Raw stereo f32 in, finished file out. With `picture`, that is shown under the
+/// sound for the whole length.
 pub fn sound_encoder(
     codec: Codec,
-    picture: Option<&Path>,
+    picture: Option<Moving>,
     seconds: f64,
     title: &str,
     output: &Path,
 ) -> Result<Encoder> {
     let mut command = command()?;
-    if let Some(picture) = picture {
-        command.args(["-stream_loop", "-1", "-i"]).arg(picture);
+    match picture {
+        Some(Moving::Loop(video)) => {
+            command.args(["-stream_loop", "-1", "-i"]).arg(video);
+        }
+        Some(Moving::List(list)) => {
+            command.args(["-f", "concat", "-safe", "0", "-i"]).arg(list);
+        }
+        None => {}
     }
     command
         .args(["-f", "f32le", "-ar", &SAMPLE_RATE.to_string(), "-ac", "2"])

@@ -1,6 +1,7 @@
 //! Project data: everything the user can change, and nothing else.
 
 use crate::journey::{Journey, ToneEnd};
+use crate::visual::schedule::FPS;
 use crate::visual::{PALETTES, Shades, tone_color};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -11,6 +12,9 @@ pub const MIN_MINUTES: f32 = 0.25;
 pub const MAX_MINUTES: f32 = 600.0;
 pub const MAX_LAYERS: usize = 8;
 pub const MAX_LINES: usize = 500;
+pub const MAX_PHOTOS: usize = 100;
+pub const MIN_PHOTO_SECONDS: f32 = 3.0;
+pub const MAX_PHOTO_SECONDS: f32 = 20.0;
 pub const MAX_LINE_CHARS: usize = 300;
 /// Flashing faster than this can trigger seizures, so the app never does it.
 pub const MAX_FLASHES_PER_SECOND: f32 = 2.0;
@@ -198,6 +202,8 @@ pub enum Backdrop {
     Stars,
     Kaleidoscope,
     Plain,
+    /// The photos in `Picture::photos`, one after another.
+    Photos,
     Image(PathBuf),
     Video(PathBuf),
 }
@@ -229,6 +235,11 @@ pub struct Picture {
     pub flash_ms: f32,
     pub every_seconds: f32,
     pub scatter: bool,
+    /// Kept while another backdrop is chosen, so nothing has to be picked twice.
+    pub photos: Vec<PathBuf>,
+    pub photo_seconds: f32,
+    /// A kaleidoscope plays before and after the photos.
+    pub framed: bool,
 }
 
 impl Default for Picture {
@@ -245,6 +256,9 @@ impl Default for Picture {
             flash_ms: 60.0,
             every_seconds: 5.0,
             scatter: false,
+            photos: Vec::new(),
+            photo_seconds: 8.0,
+            framed: false,
         }
     }
 }
@@ -427,6 +441,13 @@ impl Project {
                 .color_hz
                 .map(|hz| fit(hz, MIN_COLOR_HZ, MAX_COLOR_HZ, 10.0)),
             every_seconds: fit(p.every_seconds, 1.0 / MAX_FLASHES_PER_SECOND, 60.0, 5.0),
+            backdrop: if p.backdrop == Backdrop::Photos && p.photos.is_empty() {
+                Backdrop::Drift
+            } else {
+                p.backdrop.clone()
+            },
+            photos: p.photos.iter().take(MAX_PHOTOS).cloned().collect(),
+            photo_seconds: fit(p.photo_seconds, MIN_PHOTO_SECONDS, MAX_PHOTO_SECONDS, 8.0),
             ..p.clone()
         };
         Self {
@@ -457,7 +478,16 @@ impl Project {
         {
             safe.picture.backdrop = Backdrop::Drift;
         }
+        safe.picture.photos.retain(|path| is_local(path));
+        if safe.picture.photos.is_empty() && safe.picture.backdrop == Backdrop::Photos {
+            safe.picture.backdrop = Backdrop::Drift;
+        }
         safe
+    }
+
+    /// How many frames the video has.
+    pub fn picture_frames(&self) -> u32 {
+        (self.seconds() * f64::from(FPS)).ceil().max(1.0) as u32
     }
 
     /// The colors of the picture.
@@ -615,6 +645,8 @@ mod tests {
         p.picture.every_seconds = 0.001;
         p.picture.color_hz = Some(500.0);
         p.picture.palette = 9_999;
+        p.picture.backdrop = Backdrop::Photos;
+        p.picture.photo_seconds = 0.0;
         p.minutes = f32::INFINITY;
         p.tones = vec![p.tones[0].clone(); 100];
         let s = p.sanitized();
@@ -626,6 +658,8 @@ mod tests {
         assert!(1.0 / s.picture.every_seconds <= MAX_FLASHES_PER_SECOND);
         assert_eq!(s.picture.color_hz, Some(MAX_COLOR_HZ));
         assert!(s.picture.palette < PALETTES.len());
+        assert_eq!(s.picture.backdrop, Backdrop::Drift, "no photos to show");
+        assert_eq!(s.picture.photo_seconds, MIN_PHOTO_SECONDS);
         assert_eq!(s.minutes, 10.0);
     }
 

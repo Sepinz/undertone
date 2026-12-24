@@ -281,6 +281,26 @@ pub fn night_button(ui: &mut Ui, night: bool) -> Response {
     response
 }
 
+/// A menu that opens from a small underlined word instead of a button.
+pub fn link_menu(ui: &mut Ui, text: &str, on: bool, hint: &str, add: impl FnOnce(&mut Ui)) {
+    let color = if on { colors().sea } else { colors().soft };
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(0.0, 1.0);
+        let looks = &mut ui.visuals_mut().widgets;
+        for look in [&mut looks.inactive, &mut looks.hovered, &mut looks.active] {
+            look.weak_bg_fill = Color32::TRANSPARENT;
+            look.bg_stroke = Stroke::NONE;
+        }
+        let text = RichText::new(text).size(13.0).color(color).underline();
+        let menu = ui.menu_button(text, |ui| {
+            // Not the plain look of the button that opened this.
+            ui.set_style(ui.ctx().global_style());
+            add(ui);
+        });
+        menu.response.on_hover_text(hint);
+    });
+}
+
 pub fn play_button(ui: &mut Ui, playing: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
     let name = if playing { "Stop" } else { "Play" };

@@ -3,12 +3,13 @@
 use crate::ffmpeg::Film;
 use crate::model::{Backdrop, FrameSize, Picture, Project, TextMode};
 use crate::visual::Shades;
-use crate::visual::renderer::Renderer;
-use crate::visual::schedule::FPS;
+use crate::visual::show::{self, Show};
 use eframe::egui::ColorImage;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const LONG_SIDE: u32 = 640;
+/// Ask for this frame to see what is shown while nothing plays.
+pub const RESTING: u32 = u32::MAX;
 
 /// Everything that decides what the picture looks like, apart from time.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +18,8 @@ pub struct Look {
     shades: Shades,
     lines: Vec<String>,
     size: (u32, u32),
+    /// The length of the video, where that changes the picture.
+    total: u32,
 }
 
 impl Look {
@@ -32,15 +35,35 @@ impl Look {
             shades: project.shades(),
             lines: lines.into_iter().map(str::to_owned).collect(),
             size: preview_size(project.frame_size),
+            total: if show::is_framed(&project.picture) {
+                project.picture_frames()
+            } else {
+                0
+            },
         }
     }
 
-    /// While stopped, show a moment where a line is on screen.
-    pub fn resting_frame(&self) -> u32 {
-        match self.picture.text_mode {
-            TextMode::Faint => (self.picture.every_seconds * FPS as f32 / 2.0) as u32,
-            TextMode::Off | TextMode::Flash => 0,
+    /// The same picture for lying faintly over the whole screen. That is faint
+    /// enough by itself, so the words are drawn at full strength.
+    pub fn over_screen(&self, size: (u32, u32)) -> Self {
+        let picture = Picture {
+            text_opacity: 1.0,
+            framed: false,
+            ..self.picture.clone()
+        };
+        Self {
+            picture,
+            size,
+            total: 0,
+            ..self.clone()
         }
+    }
+
+    /// Something in it is too quick for a relaxed number of pictures a second.
+    pub fn is_quick(&self) -> bool {
+        let flashes = self.picture.text_mode == TextMode::Flash && !self.lines.is_empty();
+        let film = matches!(self.picture.backdrop, Backdrop::Video(_));
+        flashes || film || self.picture.color_hz.is_some()
     }
 }
 
@@ -56,37 +79,51 @@ pub struct Drawn {
     pub result: Result<ColorImage, String>,
 }
 
-struct Studio {
+pub struct Studio {
     look: Look,
-    renderer: Renderer,
+    show: Show,
     film: Option<Film>,
     pixels: Vec<u8>,
 }
 
 impl Studio {
-    fn new(look: &Look) -> anyhow::Result<Self> {
+    /// `old` may already have opened the same photos.
+    pub fn new(look: &Look, old: Option<Self>) -> anyhow::Result<Self> {
         let (w, h) = look.size;
         let lines: Vec<&str> = look.lines.iter().map(String::as_str).collect();
         let film = match &look.picture.backdrop {
             Backdrop::Video(path) => Some(Film::open(path, w, h)?),
             _ => None,
         };
+        let mut show = Show::new(&look.picture, look.shades, &lines, look.size, look.total)?;
+        if let Some(old) = old {
+            show.reuse(old.show);
+        }
         Ok(Self {
             look: look.clone(),
-            renderer: Renderer::new(&look.picture, look.shades, &lines, w, h)?,
+            show,
             film,
             pixels: vec![0; (w * h * 4) as usize],
         })
     }
 
-    fn draw(&mut self, frame: u32) -> anyhow::Result<ColorImage> {
+    pub fn is_for(&self, look: &Look) -> bool {
+        self.look == *look
+    }
+
+    /// Red, green, blue and a byte to ignore for every pixel.
+    pub fn draw(&mut self, frame: u32) -> anyhow::Result<&[u8]> {
+        let frame = if frame == RESTING {
+            self.show.resting_frame()
+        } else {
+            frame
+        };
         let film = match &mut self.film {
             Some(film) => Some(film.next_frame()?),
             None => None,
         };
-        self.renderer.render(frame, film, &mut self.pixels);
-        let size = [self.look.size.0 as usize, self.look.size.1 as usize];
-        Ok(ColorImage::from_rgba_unmultiplied(size, &self.pixels))
+        self.show.render(frame, film, &mut self.pixels)?;
+        Ok(&self.pixels)
     }
 }
 
@@ -139,12 +176,12 @@ impl Preview {
 }
 
 fn draw(studio: &mut Option<Studio>, look: &Look, frame: u32) -> anyhow::Result<ColorImage> {
-    let ready = studio.take().filter(|s| s.look == *look);
-    let mut current = match ready {
-        Some(current) => current,
-        None => Studio::new(look)?,
+    let mut current = match studio.take() {
+        Some(current) if current.is_for(look) => current,
+        old => Studio::new(look, old)?,
     };
-    let image = current.draw(frame)?;
+    let size = [look.size.0 as usize, look.size.1 as usize];
+    let image = ColorImage::from_rgba_unmultiplied(size, current.draw(frame)?);
     *studio = Some(current);
     Ok(image)
 }

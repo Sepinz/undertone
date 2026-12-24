@@ -5,10 +5,10 @@
 
 use crate::dsp::mixer::{Assets, Mixer, fade_gain};
 use crate::dsp::{SAMPLE_RATE, SR};
-use crate::ffmpeg::{self, Codec, Encoder, Film};
+use crate::ffmpeg::{self, Codec, Encoder, Film, Moving};
 use crate::model::{AmbienceKind, Backdrop, Format, Project, VoiceSource};
-use crate::visual::renderer::Renderer;
 use crate::visual::schedule::FPS;
+use crate::visual::show::{Part, Show};
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -88,10 +88,8 @@ impl Export<'_> {
             Format::M4a => self.encoded(&project, Codec::Aac, None, part.path())?,
             Format::Mp3 => self.encoded(&project, Codec::Mp3, None, part.path())?,
             Format::Mp4 => {
-                let name = format!("undertone-loop-{}.mp4", unique());
-                let picture = Unfinished(Some(std::env::temp_dir().join(name)));
-                self.picture_loop(&project, picture.path())?;
-                self.encoded(&project, Codec::Aac, Some(picture.path()), part.path())?;
+                let picture = self.picture(&project)?;
+                self.encoded(&project, Codec::Aac, Some(picture.moving()), part.path())?;
             }
         }
         self.stop_if_cancelled()?;
@@ -208,7 +206,7 @@ impl Export<'_> {
         &self,
         project: &Project,
         codec: Codec,
-        picture: Option<&Path>,
+        picture: Option<Moving>,
         output: &Path,
     ) -> Result<()> {
         let seconds = total_frames(project) as f64 / f64::from(SR);
@@ -230,46 +228,133 @@ impl Export<'_> {
         encoder.context("The encoder is gone")?.finish(self.cancel)
     }
 
-    fn picture_loop(&self, project: &Project, output: &Path) -> Result<()> {
+    /// Draws everything that has to be drawn, once.
+    fn picture(&self, project: &Project) -> Result<Drawn> {
         let (width, height) = project.frame_size.pixels();
         let lines = if project.words.enabled {
             project.words.lines()
         } else {
             Vec::new()
         };
-        let mut renderer =
-            Renderer::new(&project.picture, project.shades(), &lines, width, height)?;
+        let (size, total) = ((width, height), project.picture_frames());
+        let mut show = Show::new(&project.picture, project.shades(), &lines, size, total)?;
         let mut film = match &project.picture.backdrop {
             Backdrop::Video(path) => {
                 let frames = (ffmpeg::seconds_of(path)? * f64::from(FPS)) as u32;
                 let usable = frames.saturating_sub(FILM_BLEND).max(FPS);
-                renderer.fit_film(usable);
+                show.fit_film(usable);
                 Some(LoopedFilm::open(
                     path,
                     width,
                     height,
                     usable,
-                    renderer.loop_frames(),
+                    show.loop_frames(),
                 )?)
             }
             _ => None,
         };
-        let wanted = (project.seconds() * f64::from(FPS)).ceil() as u64;
-        let count = u64::from(renderer.loop_frames()).min(wanted.max(1)) as u32;
+        let parts = show.parts();
+        let whole = Part {
+            start: 0,
+            frames: show.loop_frames().min(total),
+            times: 1,
+        };
+        let needed = parts.clone().unwrap_or_else(|| vec![whole]);
+        let mut videos: Vec<(Part, Unfinished)> = Vec::new();
+        let mut done = 0;
+        let count: u32 = distinct(&needed).map(|part| part.frames).sum();
+        for part in distinct(&needed) {
+            let video = temporary("mp4");
+            self.draw_part(
+                &mut show,
+                *part,
+                film.as_mut(),
+                size,
+                video.path(),
+                &mut || {
+                    done += 1;
+                    (self.progress)(Stage::Picture, done as f32 / count as f32);
+                },
+            )?;
+            videos.push((*part, video));
+        }
+        Drawn::new(parts, videos)
+    }
+
+    fn draw_part(
+        &self,
+        show: &mut Show,
+        part: Part,
+        mut film: Option<&mut LoopedFilm>,
+        (width, height): (u32, u32),
+        output: &Path,
+        drawn: &mut dyn FnMut(),
+    ) -> Result<()> {
         let mut encoder = ffmpeg::picture_encoder(width, height, output)?;
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        for frame in 0..count {
+        for frame in part.start..part.start + part.frames {
             self.stop_if_cancelled()?;
             let under = match &mut film {
                 Some(film) => Some(film.next_frame()?),
                 None => None,
             };
-            renderer.render(frame, under, &mut pixels);
+            show.render(frame, under, &mut pixels)?;
             encoder = encoder.send(&pixels, self.cancel)?;
-            (self.progress)(Stage::Picture, (frame + 1) as f32 / count as f32);
+            drawn();
         }
         encoder.finish(self.cancel)
     }
+}
+
+/// The picture as files that wait to be put under the sound.
+struct Drawn {
+    videos: Vec<(Part, Unfinished)>,
+    /// The order to play them in, unless there is only one that repeats.
+    list: Option<Unfinished>,
+}
+
+impl Drawn {
+    fn new(parts: Option<Vec<Part>>, videos: Vec<(Part, Unfinished)>) -> Result<Self> {
+        let Some(parts) = parts else {
+            return Ok(Self { videos, list: None });
+        };
+        let order = parts.iter().flat_map(|part| {
+            let video = videos.iter().find(|(drawn, _)| looks_like(drawn, part));
+            let video = video.map(|(_, video)| video.path());
+            std::iter::repeat_n(video, part.times as usize).flatten()
+        });
+        let list = temporary("txt");
+        std::fs::write(list.path(), ffmpeg::list_of(order)?)?;
+        Ok(Self {
+            videos,
+            list: Some(list),
+        })
+    }
+
+    fn moving(&self) -> Moving<'_> {
+        match &self.list {
+            Some(list) => Moving::List(list.path()),
+            None => Moving::Loop(self.videos[0].1.path()),
+        }
+    }
+}
+
+/// The same frames, however often they repeat.
+fn looks_like(one: &Part, two: &Part) -> bool {
+    (one.start, one.frames) == (two.start, two.frames)
+}
+
+fn distinct(parts: &[Part]) -> impl Iterator<Item = &Part> {
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(i, part)| !parts[..*i].iter().any(|seen| looks_like(seen, part)))
+        .map(|(_, part)| part)
+}
+
+fn temporary(extension: &str) -> Unfinished {
+    let name = format!("undertone-loop-{}.{extension}", unique());
+    Unfinished(Some(std::env::temp_dir().join(name)))
 }
 
 /// The user's video, as often as the loop needs it. Every end is blended into the
@@ -366,8 +451,9 @@ fn source_files(project: &Project) -> Vec<PathBuf> {
         VoiceSource::Spoken => None,
     };
     let picture = match &project.picture.backdrop {
-        Backdrop::Image(path) | Backdrop::Video(path) => Some(path.clone()),
-        _ => None,
+        Backdrop::Image(path) | Backdrop::Video(path) => vec![path.clone()],
+        Backdrop::Photos => project.picture.photos.clone(),
+        _ => Vec::new(),
     };
     sounds.chain(voice).chain(picture).collect()
 }

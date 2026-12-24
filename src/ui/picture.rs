@@ -1,5 +1,6 @@
 //! The Picture tab.
 
+use super::photos::follows_photos;
 use super::theme::*;
 use super::widgets::{choice, percent, row_label, slider_row, swatch};
 use super::{Action, App};
@@ -25,6 +26,7 @@ enum Kind {
     Stars,
     Kaleidoscope,
     Plain,
+    Movie,
     Own,
 }
 
@@ -43,6 +45,7 @@ impl App {
             Backdrop::Stars => Kind::Stars,
             Backdrop::Kaleidoscope => Kind::Kaleidoscope,
             Backdrop::Plain => Kind::Plain,
+            Backdrop::Photos => Kind::Movie,
             Backdrop::Image(_) | Backdrop::Video(_) => Kind::Own,
         };
         let mut kind = now;
@@ -58,24 +61,35 @@ impl App {
         choice(
             ui,
             &mut kind,
-            &[(Kind::Kaleidoscope, "Kaleidoscope"), (Kind::Plain, "Still")],
+            &[
+                (Kind::Kaleidoscope, "Kaleidoscope"),
+                (Kind::Plain, "Still"),
+                (Kind::Movie, "My movie"),
+            ],
         );
-        if kind != now {
+        if kind == Kind::Movie && picture.photos.is_empty() {
+            // It becomes the backdrop once there are photos.
+            self.action = Some(Action::PickPhotos);
+        } else if kind != now {
             picture.backdrop = match kind {
                 Kind::Drift => Backdrop::Drift,
                 Kind::Ripples => Backdrop::Ripples,
                 Kind::Stars => Backdrop::Stars,
                 Kind::Kaleidoscope => Backdrop::Kaleidoscope,
+                Kind::Movie => Backdrop::Photos,
                 Kind::Plain | Kind::Own => Backdrop::Plain,
             };
         }
-        if ui.button("Use my own picture or video…").clicked() {
+        if self.project.picture.backdrop == Backdrop::Photos {
+            self.movie_section(ui);
+        } else if ui.button("Use my own picture or video…").clicked() {
             self.action = Some(Action::PickBackdrop);
         }
+        let picture = &mut self.project.picture;
         if let Backdrop::Image(path) | Backdrop::Video(path) = &picture.backdrop {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             ui.label(soft(format!("Using {name}")));
-        } else {
+        } else if picture.backdrop != Backdrop::Photos || picture.framed {
             let tone = self.project.tones.first().map(|tone| tone.hz);
             let from_tone = picture.tone_color && tone.is_some();
             let count = PALETTES.len() + usize::from(tone.is_some());
@@ -194,13 +208,17 @@ impl App {
             format!("{:.0}", v * 100.0)
         });
         let fastest = 1.0 / MAX_FLASHES_PER_SECOND;
-        slider_row(
-            ui,
-            "New line every",
-            &mut picture.every_seconds,
-            fastest..=20.0,
-            |v| format!("{v:.1} s"),
-        );
+        if follows_photos(picture) {
+            ui.label(soft("One sentence from the Words tab on each photo."));
+        } else {
+            slider_row(
+                ui,
+                "New line every",
+                &mut picture.every_seconds,
+                fastest..=20.0,
+                |v| format!("{v:.1} s"),
+            );
+        }
         if picture.text_mode == TextMode::Flash {
             slider_row(
                 ui,
