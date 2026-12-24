@@ -70,6 +70,11 @@ fn app_folder() -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// Where the app's own settings are kept.
+pub fn settings_path() -> Option<PathBuf> {
+    Some(app_folder().ok()?.join("settings.json"))
+}
+
 /// The right to keep work in progress between runs. One window has it at a time.
 pub struct Claim {
     pub path: PathBuf,

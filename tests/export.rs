@@ -201,6 +201,87 @@ fn my_own_video_and_sound_can_be_used() {
 }
 
 #[test]
+fn a_short_video_repeats_without_a_jump() {
+    let folder = Folder::new("short");
+    let film = folder.0.join("dark to light.mp4");
+    let made = Command::new(ffmpeg::find().unwrap())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("nullsrc=s=320x180:r=30:d=4,format=gray,geq=lum=2*N")
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&film)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut p = project(Format::Mp4, 1.0);
+    p.words.enabled = false;
+    p.picture.breathe = true;
+    p.picture.backdrop = Backdrop::Video(film);
+    let target = folder.0.join("out.mp4");
+    export(&p, &target).unwrap();
+    let seen = Command::new(ffmpeg::find().unwrap())
+        .args(["-v", "error", "-i"])
+        .arg(&target)
+        .args(["-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(seen.len(), 1800);
+    let (low, high) = (seen.iter().min().unwrap(), seen.iter().max().unwrap());
+    assert!(high - low > 100, "{low} {high}");
+    for (frame, pair) in seen.windows(2).enumerate() {
+        assert!(pair[0].abs_diff(pair[1]) < 30, "{frame} {pair:?}");
+    }
+}
+
+#[test]
+fn the_color_frequency_survives_in_the_finished_video() {
+    let folder = Folder::new("color");
+    let mut p = project(Format::Mp4, 1.0);
+    p.words.enabled = false;
+    p.picture.color_hz = Some(10.0);
+    let target = folder.0.join("out.mp4");
+    export(&p, &target).unwrap();
+    let seen = Command::new(ffmpeg::find().unwrap())
+        .args(["-v", "error", "-i"])
+        .arg(&target)
+        .args([
+            "-vf",
+            "scale=32:18:flags=area,format=rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap()
+        .stdout;
+    let blue: Vec<f32> = seen
+        .as_chunks::<{ 32 * 18 * 3 }>()
+        .0
+        .iter()
+        .map(|frame| frame[2..].iter().step_by(3).map(|v| f32::from(*v)).sum())
+        .collect();
+    assert_eq!(blue.len(), 1800);
+    let strength = |hz: f32| {
+        let (mut x, mut y) = (0.0, 0.0);
+        for (i, value) in blue.iter().enumerate() {
+            let angle = i as f32 / 30.0 * hz * std::f32::consts::TAU;
+            x += value * angle.cos();
+            y += value * angle.sin();
+        }
+        2.0 * f32::hypot(x, y) / blue.iter().sum::<f32>()
+    };
+    let pulse = strength(10.0);
+    println!(
+        "pulse {pulse}, beside it {} {}",
+        strength(9.0),
+        strength(11.0)
+    );
+    // 14% went in.
+    assert!((0.08..0.16).contains(&pulse), "{pulse}");
+    assert!(strength(9.0) < pulse / 10.0 && strength(11.0) < pulse / 10.0);
+}
+
+#[test]
 fn cancelling_leaves_nothing_behind() {
     let folder = Folder::new("cancel");
     for (format, after) in [(Format::Mp4, 5), (Format::Wav, 3), (Format::M4a, 3)] {

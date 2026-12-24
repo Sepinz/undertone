@@ -16,6 +16,7 @@ The setup file is not signed, so Windows may say it protected your PC. Press
 "More info", then "Run anyway".
 
 To remove it, use Windows Settings, Apps. Your projects and voice recordings stay.
+Downloaded voices go too.
 
 If you build it yourself, `Undertone.exe` also runs without installing. Then only WAV works, unless ffmpeg
 is on the computer: `winget install Gyan.FFmpeg`.
@@ -23,17 +24,54 @@ is on the computer: `winget install Gyan.FFmpeg`.
 ## Using it
 
 1. **Sound**: pick a tone (432, 528, any number from 20 to 2000 Hz) and ambience.
-2. **Words**: one sentence per line. A Windows voice reads them, or record your own.
-3. **Picture**: a moving backdrop, or your own picture or video.
+2. **Words**: one sentence per line, or start with a ready-made theme. A computer
+   voice reads them, or record your own.
+3. **Picture**: a moving backdrop such as the kaleidoscope, or your own picture or
+   video. "Breathing light" brightens and dims about 6 times a minute. "Frequency in
+   the color" makes the blue and green pulse softly, 0.5 to 12 times a second.
 4. Drag the orange line down to hide the words deeper. "Hear only the voice"
    lets you check them.
 5. **Export** as MP4, M4A, MP3 or WAV, up to 10 hours (WAV up to 6).
+
+**Sound journey**, on the Sound tab: the sound slowly changes from start to end,
+for example from a relaxed pulse to a slow one, or from rain to ocean. The words
+can also start clear and then sink under the sound.
+
+**Natural voices**, on the Words tab: 13 English voices that sound more like a
+person. They are an optional download (57 or 158 MB). After that they work without
+the internet, and your words never leave the computer.
+
+**Night look**: the moon at the top makes the window dark. The sleep timer can
+switch it on by itself.
 
 **Sleep timer**, under the clock: the sound fades out over the last five minutes
 and stops. It only affects listening in the app, not exported files.
 
 Keys: Space plays, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, Ctrl+E exports.
 You can also drop sounds, pictures and videos on the window.
+
+## Good to know
+
+- Slow breathing and calm sounds have good research behind them. Studies have not
+  found that hidden words work better than a placebo, so hear them as a personal
+  ritual, not as a treatment.
+- The brain does follow a picture that pulses. Pulsing light with sound has lifted
+  people's mood in a study of 262 people, and small studies hint at better sleep. A
+  pulse as soft as the one in Undertone has not been tested for that.
+- Matching a color to a tone is a playful idea, not a proven effect.
+- Words never flash more than twice a second. The color frequency changes the
+  brightness by less than half of what counts as a flash, and never touches red.
+  Still, do not use it if anyone watching has epilepsy or is bothered by flashing
+  light.
+
+## Thanks to
+
+- [ffmpeg](https://ffmpeg.org) makes the video, MP3 and M4A files.
+- The natural voices are [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and
+  [Kitten](https://github.com/KittenML/KittenTTS) (Apache 2.0), spoken by
+  [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0), which contains
+  [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL 3). Undertone downloads
+  them from the sherpa-onnx project when you ask for them.
 
 ## Building it
 

@@ -45,6 +45,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let mut app = App::new(&cc.egui_ctx, project, session);
+            if let Some(file) = store::settings_path() {
+                app.remember_settings_in(file, &cc.egui_ctx);
+            }
             match given {
                 Some(path) => app.start_with(&path),
                 None if !keeps_work => app.explain_second_window(),

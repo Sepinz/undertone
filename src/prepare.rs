@@ -7,14 +7,16 @@ use crate::dsp::pcm::PcmFile;
 use crate::dsp::voice::Clip;
 use crate::ffmpeg;
 use crate::model::{AmbienceKind, Project, VoiceSource};
+use crate::natural::{self, Natural};
 use crate::speech::{Speaker, trim_silence};
-use anyhow::{Context, Result, ensure};
-use std::collections::HashMap;
+use crate::voice_pack;
+use anyhow::{Context, Result, anyhow, ensure};
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
@@ -30,6 +32,8 @@ pub struct Needs {
     lines: Vec<String>,
     source: VoiceSource,
     voice_id: String,
+    /// The natural voice that speaks, if one was chosen and is there.
+    natural: Option<&'static Natural>,
     speed: f32,
     files: Vec<PathBuf>,
 }
@@ -39,8 +43,7 @@ impl Needs {
         let words = &project.words;
         let spoken = words.enabled && words.source == VoiceSource::Spoken;
         let files = project
-            .ambience
-            .iter()
+            .all_ambience()
             .filter_map(|layer| match &layer.kind {
                 AmbienceKind::File(path) => Some(path.clone()),
                 _ => None,
@@ -57,6 +60,7 @@ impl Needs {
                 VoiceSource::Spoken
             },
             voice_id: words.voice_id.clone(),
+            natural: spoken.then(|| natural::ready(&words.voice_id)).flatten(),
             speed: words.speed,
             files: files.collect(),
         }
@@ -74,7 +78,9 @@ struct Workshop {
     speaker: Option<Speaker>,
     /// Spoken lines, for the voice and speed in `spoken_with`.
     lines: HashMap<String, Clip>,
-    spoken_with: (String, u32),
+    spoken_with: (String, u32, bool),
+    /// How many lines are ready, for the eyes.
+    ready: Arc<AtomicUsize>,
     voice_file: Option<(u64, Clip)>,
     files: HashMap<PathBuf, (u64, PcmFile)>,
 }
@@ -83,7 +89,7 @@ impl Workshop {
     /// `None` when `stop` was raised because something newer is wanted.
     fn prepare(&mut self, needs: &Needs, stop: &AtomicBool) -> Option<Prepared> {
         let mut problems = Vec::new();
-        let voice = match self.voice(needs, stop) {
+        let voice = match self.voice(needs, stop, &mut problems) {
             Ok(voice) => voice?,
             Err(error) => {
                 problems.push(format!("Voice: {error:#}"));
@@ -109,7 +115,12 @@ impl Workshop {
         })
     }
 
-    fn voice(&mut self, needs: &Needs, stop: &AtomicBool) -> Result<Option<Vec<Clip>>> {
+    fn voice(
+        &mut self,
+        needs: &Needs,
+        stop: &AtomicBool,
+        problems: &mut Vec<String>,
+    ) -> Result<Option<Vec<Clip>>> {
         if let VoiceSource::File(path) = &needs.source {
             let clip = self.voice_file(path, stop);
             return match clip {
@@ -117,10 +128,28 @@ impl Workshop {
                 other => other.map(|clip| Some(vec![clip])),
             };
         }
-        let style = (needs.voice_id.clone(), needs.speed.to_bits());
+        let natural = needs.natural.is_some();
+        let style = (needs.voice_id.clone(), needs.speed.to_bits(), natural);
         if self.spoken_with != style {
             self.lines.clear();
             self.spoken_with = style;
+        }
+        let wanted: HashSet<&String> = needs.lines.iter().collect();
+        self.lines.retain(|line, _| wanted.contains(line));
+        self.ready.store(self.lines.len(), Ordering::Relaxed);
+        let mut failed = None;
+        if let Some(voice) = needs.natural {
+            match self.say_naturally(voice, needs, stop) {
+                Ok(true) => {}
+                Ok(false) => return Ok(None),
+                Err(error) => {
+                    problems.push(format!(
+                        "{} could not speak, so a Windows voice fills in: {error:#}",
+                        voice.name
+                    ));
+                    failed = Some(voice);
+                }
+            }
         }
         let mut clips = Vec::with_capacity(needs.lines.len());
         for line in &needs.lines {
@@ -137,11 +166,57 @@ impl Workshop {
             };
             let clip = Clip::new(&speaker.speak(line, &needs.voice_id, needs.speed)?);
             self.speaker = Some(speaker);
-            self.lines.insert(line.clone(), clip.clone());
+            // A line that only fills in is not kept, so the next try can do better.
+            if !failed.is_some_and(|voice| voice.can_say(line)) {
+                self.lines.insert(line.clone(), clip.clone());
+                self.ready.store(self.lines.len(), Ordering::Relaxed);
+            }
             clips.push(clip);
         }
-        self.lines.retain(|line, _| needs.lines.contains(line));
         Ok(Some(clips))
+    }
+
+    /// Speaks the lines this voice can say, two at a time. Windows says the
+    /// rest. False when it was stopped.
+    fn say_naturally(&mut self, voice: &Natural, needs: &Needs, stop: &AtomicBool) -> Result<bool> {
+        let mut seen = HashSet::new();
+        let missing: Vec<&String> = needs
+            .lines
+            .iter()
+            .filter(|line| !self.lines.contains_key(*line) && voice.can_say(line))
+            .filter(|line| seen.insert(*line))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let done = Mutex::new(Vec::new());
+        // One failure is enough to stop the other one too.
+        let halt = AtomicBool::new(false);
+        let work = || -> Result<()> {
+            while let Some(line) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if stop.load(Ordering::Relaxed) || halt.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                let clip = Clip::new(&voice.speak(line, needs.speed, stop)?);
+                let mut done = done.lock().unwrap_or_else(|e| e.into_inner());
+                done.push(((*line).clone(), clip));
+                self.ready.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(())
+        };
+        let work = || work().inspect_err(|_| halt.store(true, Ordering::Relaxed));
+        let (one, two) = std::thread::scope(|scope| {
+            let other = scope.spawn(work);
+            let one = work();
+            let two = other
+                .join()
+                .unwrap_or_else(|_| Err(anyhow!("the voice crashed")));
+            (one, two)
+        });
+        let done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+        self.lines.extend(done);
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        one.and(two).map(|()| true)
     }
 
     fn voice_file(&mut self, path: &Path, stop: &AtomicBool) -> Result<Clip> {
@@ -260,15 +335,21 @@ pub struct Preparer {
     thread: Option<JoinHandle<()>>,
     done: Receiver<Prepared>,
     stop_current: Arc<AtomicBool>,
+    ready: Arc<AtomicUsize>,
 }
 
 impl Preparer {
     pub fn new(wake: impl Fn() + Send + 'static) -> Self {
         let (ask, asked) = channel::<(Needs, Arc<AtomicBool>)>();
         let (tell, done) = channel();
+        let ready = Arc::<AtomicUsize>::default();
+        let mut workshop = Workshop {
+            ready: ready.clone(),
+            ..Default::default()
+        };
         let thread = std::thread::spawn(move || {
             tidy_cache();
-            let mut workshop = Workshop::default();
+            voice_pack::tidy();
             while let Ok((needs, stop)) = asked.recv() {
                 if let Some(prepared) = workshop.prepare(&needs, &stop) {
                     if tell.send(prepared).is_err() {
@@ -283,7 +364,13 @@ impl Preparer {
             thread: Some(thread),
             done,
             stop_current: Arc::default(),
+            ready,
         }
+    }
+
+    /// How many different lines have been spoken so far.
+    pub fn lines_ready(&self) -> usize {
+        self.ready.load(Ordering::Relaxed)
     }
 
     pub fn request(&mut self, needs: Needs) {
@@ -357,6 +444,22 @@ mod tests {
             "{:?}",
             done.problems
         );
+    }
+
+    #[test]
+    fn windows_fills_in_when_a_natural_voice_fails() {
+        // Not downloaded here, so its program cannot start.
+        let needs = Needs {
+            natural: natural::VOICES.last(),
+            ..Needs::of(&with_text("I am calm\nI am here"))
+        };
+        let mut workshop = Workshop::default();
+        for _ in 0..2 {
+            let done = workshop.prepare(&needs, &AtomicBool::new(false)).unwrap();
+            assert_eq!(done.assets.voice.len(), 2);
+            assert_eq!(done.problems.len(), 1, "it tries again every time");
+            assert!(done.problems[0].contains("Windows"));
+        }
     }
 
     #[test]

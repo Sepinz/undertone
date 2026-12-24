@@ -1,11 +1,11 @@
 //! The moving pictures behind the words. Every motion completes a whole number
 //! of turns per loop, so the last frame flows into the first.
 
-use super::Palette;
+use super::Shades;
 use crate::dsp::Rng;
 use std::f32::consts::TAU;
 
-type Rgb = [f32; 3];
+pub type Rgb = [f32; 3];
 
 /// Where we are in the loop.
 #[derive(Clone, Copy, Debug)]
@@ -28,16 +28,22 @@ pub struct Canvas<'p> {
     pub height: usize,
     /// RGBA, 8 bit.
     pub pixels: &'p mut [u8],
+    /// How bright red, green and blue are right now. 1 leaves them as they are.
+    pub light: Rgb,
 }
 
-fn color(palette: &Palette, position: f32) -> Rgb {
+fn color(shades: &Shades, position: f32) -> Rgb {
     let x = position.clamp(0.0, 1.0) * 3.0;
     let i = (x as usize).min(2);
     let t = x - i as f32;
     std::array::from_fn(|c| {
-        let (from, to) = (palette.colors[i][c], palette.colors[i + 1][c]);
+        let (from, to) = (shades[i][c], shades[i + 1][c]);
         f32::from(from) + (f32::from(to) - f32::from(from)) * t
     })
+}
+
+fn lit(color: Rgb, light: Rgb) -> Rgb {
+    std::array::from_fn(|c| color[c] * light[c])
 }
 
 /// Fixed pattern that hides the steps in slow gradients.
@@ -62,7 +68,7 @@ fn fill_smooth(canvas: &mut Canvas, cell: usize, shade: impl Fn(f32, f32) -> Rgb
         .map(|i| {
             let x = (i % columns * cell) as f32;
             let y = (i / columns * cell) as f32;
-            shade((x - cx) * scale, (y - cy) * scale)
+            lit(shade((x - cx) * scale, (y - cy) * scale), canvas.light)
         })
         .collect();
     for_each_row(canvas, |y, row| {
@@ -114,15 +120,15 @@ pub fn for_each_row(canvas: &mut Canvas, work: impl Fn(usize, &mut [u8]) + Sync)
     });
 }
 
-pub fn plain(canvas: &mut Canvas, palette: &Palette) {
+pub fn plain(canvas: &mut Canvas, shades: &Shades) {
     fill_smooth(canvas, 16, |x, y| {
         let vignette = (x * x * 0.5 + y * y).sqrt();
-        color(palette, 0.36 - vignette * 0.36)
+        color(shades, 0.36 - vignette * 0.36)
     });
 }
 
 /// Slow light moving through deep water.
-pub fn drift(canvas: &mut Canvas, palette: &Palette, now: Moment) {
+pub fn drift(canvas: &mut Canvas, shades: &Shades, now: Moment) {
     let aspect = canvas.width as f32 / canvas.height as f32;
     // (orbit seconds, start, orbit width, orbit height, glow, reach)
     const LIGHTS: [(f32, f32, f32, f32, f32, f32); 4] = [
@@ -146,12 +152,12 @@ pub fn drift(canvas: &mut Canvas, palette: &Palette, now: Moment) {
                 glow / (1.0 + near * reach)
             })
             .sum();
-        color(palette, (light - 0.24) * 0.78)
+        color(shades, (light - 0.24) * 0.78)
     });
 }
 
 /// Rings spreading from the middle, like a drop on a pond.
-pub fn ripples(canvas: &mut Canvas, palette: &Palette, now: Moment) {
+pub fn ripples(canvas: &mut Canvas, shades: &Shades, now: Moment) {
     let outward = now.angle(6.0);
     let breathe = now.angle(12.0).sin();
     fill_smooth(canvas, 6, |x, y| {
@@ -159,17 +165,70 @@ pub fn ripples(canvas: &mut Canvas, palette: &Palette, now: Moment) {
         let ring = (far * 34.0 - outward).sin();
         let crest = ring.max(0.0).powi(3) / (1.0 + far * 3.2);
         let glow = (0.34 + 0.05 * breathe) / (1.0 + far * far * 5.0);
-        color(palette, 0.06 + glow + crest * 0.42)
+        color(shades, 0.06 + glow + crest * 0.42)
     });
 }
 
+/// Eight mirrored slices of a slowly folding pattern. Soft on purpose: sharp
+/// stripes and flicker can be bad for people with epilepsy.
+pub fn kaleidoscope(canvas: &mut Canvas, shades: &Shades, now: Moment) {
+    const SLICE: f32 = TAU / 8.0;
+    let (slow, slower) = (now.angle(24.0), now.angle(36.0));
+    // Turning by one slice looks the same, so the loop has no seam.
+    let spin = now.angle(30.0) / 8.0;
+    fill_smooth(canvas, 4, |x, y| {
+        let far = (x * x + y * y).sqrt();
+        let around = (y.atan2(x) + spin).rem_euclid(SLICE);
+        let (sin, cos) = around.min(SLICE - around).sin_cos();
+        let (px, py) = (far * cos, far * sin);
+        let bent_x = px * 8.0 + (py * 13.0 + slow).sin() * 0.8;
+        let bent_y = py * 11.0 + (px * 7.0 - slower).cos() * 0.8;
+        let petals = (bent_x + slow.sin() * 1.3).sin() * (bent_y + slower.cos()).cos();
+        let rings = (far * 13.0 - slow + petals * 1.6).sin();
+        let light = 0.44 + 0.27 * petals + 0.13 * rings;
+        color(shades, light / (1.0 + far * far * 1.2))
+    });
+}
+
+/// Lights pictures and videos that were not drawn here.
+pub fn relight(canvas: &mut Canvas) {
+    let light = canvas.light;
+    for_each_row(canvas, |y, row| {
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let grain = dither(x, y);
+            for (value, light) in pixel[..3].iter_mut().zip(light) {
+                *value = (f32::from(*value) * light + grain) as u8;
+            }
+        }
+    });
+}
+
+/// Carries a frequency in the color: blue swells while green gives way a little,
+/// so the brightness stays almost the same. The brightness of a pixel can never
+/// change by more than half of what counts as a flash (10%, WCAG 2.3.1), and red
+/// stays out of it because that is the riskiest color for photosensitive people.
+pub fn color_pulse(now: Moment, hz: f32) -> Rgb {
+    const BLUE: f32 = 0.14;
+    const GREEN: f32 = 0.014;
+    let swell = now.angle(1.0 / hz).sin();
+    [1.0, 1.0 - GREEN * swell, 1.0 + BLUE * swell]
+}
+
+/// How bright a breathing picture is: from dim to full and back about 6 times a
+/// minute, starting dim.
+pub fn breath(now: Moment) -> f32 {
+    const DIMMEST: f32 = 0.6;
+    let full = 0.5 - 0.5 * now.angle(10.0).cos();
+    DIMMEST + (1.0 - DIMMEST) * full
+}
+
 /// A quiet night sky.
-pub fn stars(canvas: &mut Canvas, palette: &Palette, now: Moment) {
+pub fn stars(canvas: &mut Canvas, shades: &Shades, now: Moment) {
     fill_smooth(canvas, 16, |x, y| {
-        color(palette, 0.10 + (y + 0.5) * 0.24 + x * 0.03)
+        color(shades, 0.10 + (y + 0.5) * 0.24 + x * 0.03)
     });
     let (w, h) = (canvas.width as f32, canvas.height as f32);
-    let light = color(palette, 1.0);
+    let light = lit(color(shades, 1.0), canvas.light);
     let sway = now.angle(60.0);
     let mut rng = Rng::new(11);
     let count = (150.0 * (w / h).max(0.6)) as usize;
@@ -243,4 +302,43 @@ pub fn still(canvas: &mut Canvas, source: &image::RgbaImage, now: Moment) {
             pixel[3] = 255;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Relative luminance as WCAG defines it.
+    fn luminance(color: Rgb) -> f32 {
+        let linear = color.map(|v| {
+            let v = (v / 255.0).clamp(0.0, 1.0);
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    #[test]
+    fn a_color_pulse_stays_far_below_a_flash() {
+        let loop_seconds = 30.0;
+        let lights: Vec<Rgb> = (0..900)
+            .map(|frame| {
+                let turn = frame as f32 / 900.0;
+                color_pulse(Moment { turn, loop_seconds }, 10.0)
+            })
+            .collect();
+        assert!(
+            lights.iter().all(|light| light[0] == 1.0),
+            "red never moves"
+        );
+        for i in 0..6 * 6 * 6 {
+            let pixel = [i / 36, i / 6 % 6, i % 6].map(|step| step as f32 * 51.0);
+            let seen = lights.iter().map(|light| luminance(lit(pixel, *light)));
+            let (low, high) = seen.fold((f32::MAX, 0.0f32), |(l, h), v| (l.min(v), h.max(v)));
+            assert!(high - low < 0.05, "{pixel:?} {}", high - low);
+        }
+    }
 }

@@ -45,18 +45,18 @@ impl App {
 
     fn depth_side(&mut self, ui: &mut Ui) {
         let bare = !self.project.has_background();
+        let (name, meaning) = describe(self.shown_depth());
         let words = &mut self.project.words;
-        let (name, meaning) = describe(words.depth_db);
         let silent = words.silent;
         ui.label(
             RichText::new(if silent { "Silent" } else { name })
                 .font(display(26.0))
-                .color(CORAL),
+                .color(colors().coral),
         );
         if words.enabled && bare {
             ui.label(
                 RichText::new("Nothing to hide under yet. Add rain or noise on the Sound tab.")
-                    .color(CORAL),
+                    .color(colors().coral),
             );
             return;
         }
@@ -79,8 +79,27 @@ impl App {
             self.solo_voice = solo;
             self.push_to_player();
             if solo && !self.player.is_playing() {
-                self.toggle_play();
+                self.toggle_play(ui.ctx());
             }
+        }
+    }
+
+    /// How deep the words are, at the side of the journey that is shown.
+    fn shown_depth(&self) -> f32 {
+        let end = self
+            .project
+            .journey
+            .as_ref()
+            .filter(|_| self.at_journey_end);
+        end.and_then(|journey| journey.depth_db)
+            .unwrap_or(self.project.words.depth_db)
+    }
+
+    fn change_depth(&mut self, db: f32) {
+        let db = db.round().clamp(MIN_DEPTH_DB, MAX_DEPTH_DB);
+        match &mut self.project.journey {
+            Some(journey) if self.at_journey_end => journey.depth_db = Some(db),
+            _ => self.project.words.depth_db = db,
         }
     }
 
@@ -96,37 +115,39 @@ impl App {
         let surface = rect.top() + sky;
         let floor = rect.bottom() - 22.0;
         let to_y = |db: f32| surface + (floor - surface) * db / MAX_DEPTH_DB;
-        let words = &mut self.project.words;
+        let silent = self.project.words.silent;
         if let Some(pointer) = response.interact_pointer_pos()
-            && !words.silent
+            && !silent
         {
-            let db = (pointer.y - surface) / (floor - surface) * MAX_DEPTH_DB;
-            words.depth_db = db.round().clamp(MIN_DEPTH_DB, MAX_DEPTH_DB);
+            self.change_depth((pointer.y - surface) / (floor - surface) * MAX_DEPTH_DB);
         }
         keep_arrows(ui, &response);
-        if response.has_focus() && !words.silent {
+        if response.has_focus() && !silent {
             let step = ui.input(|i| {
                 i.num_presses(Key::ArrowDown) as f32 - i.num_presses(Key::ArrowUp) as f32
             });
-            words.depth_db = (words.depth_db + step).clamp(MIN_DEPTH_DB, MAX_DEPTH_DB);
+            if step != 0.0 {
+                self.change_depth(self.shown_depth() + step);
+            }
         }
-        let depth = words.depth_db;
+        let depth = self.shown_depth();
+        let words = &self.project.words;
         let active = words.enabled;
         response.widget_info(|| {
             WidgetInfo::slider(true, f64::from(depth), "Depth of the voice in decibels")
         });
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(CORNER), WELL);
+        painter.rect_filled(rect, CornerRadius::same(CORNER), colors().well);
         let top = surface_line(&self.levels, rect, surface);
         // A mesh has square corners, so the rounded floor is its own shape.
         let mut bed = rect;
         bed.set_top(rect.bottom() - 2.0 * f32::from(CORNER));
-        painter.rect_filled(bed, CornerRadius::same(CORNER), SEA_DEEP);
+        painter.rect_filled(bed, CornerRadius::same(CORNER), colors().sea_deep);
         fill_water(&painter, &top, rect.bottom() - f32::from(CORNER));
         if !words.silent {
             zone_marks(&painter, rect, to_y);
         }
-        painter.add(Shape::line(top, Stroke::new(2.0, SEA)));
+        painter.add(Shape::line(top, Stroke::new(2.0, colors().sea)));
         if active {
             let held = response.dragged() || response.hovered() || response.has_focus();
             let y = if words.silent {
@@ -137,6 +158,8 @@ impl App {
             voice_line(&painter, &self.levels, rect, y, held);
             let text = if words.silent {
                 "Your words, too high to hear".to_owned()
+            } else if self.at_journey_end && self.project.journey.is_some() {
+                format!("Your words at the end, {depth:.0} dB under")
             } else {
                 format!("Your words, {depth:.0} dB under")
             };
@@ -147,14 +170,18 @@ impl App {
             } else {
                 (y + 9.0, Align2::LEFT_TOP)
             };
-            let color = if words.silent { CORAL } else { Color32::WHITE };
+            let color = if words.silent {
+                colors().coral
+            } else {
+                Color32::WHITE
+            };
             let font = FontId::proportional(14.5);
             painter.text(pos2(rect.left() + 14.0, at), align, text, font, color);
         }
         let edge = if response.has_focus() {
-            Stroke::new(2.0, CORAL)
+            Stroke::new(2.0, colors().coral)
         } else {
-            Stroke::new(1.0, LINE)
+            Stroke::new(1.0, colors().line)
         };
         painter.rect_stroke(rect, CornerRadius::same(CORNER), edge, StrokeKind::Inside);
     }
@@ -187,12 +214,12 @@ fn sample(levels: &VecDeque<Levels>, t: f32, pick: impl Fn(&Levels) -> f32) -> f
 
 fn fill_water(painter: &Painter, top: &[Pos2], bottom: f32) {
     let mut mesh = Mesh::default();
-    let (light, middle) = (mix(SEA, SEA_PALE, 0.25), mix(SEA, SEA_DEEP, 0.45));
+    let (light, middle) = (colors().water, colors().water_middle);
     for point in top {
         let half = (point.y + bottom) / 2.0;
         mesh.colored_vertex(*point, light);
         mesh.colored_vertex(pos2(point.x, half), middle);
-        mesh.colored_vertex(pos2(point.x, bottom), SEA_DEEP);
+        mesh.colored_vertex(pos2(point.x, bottom), colors().sea_deep);
     }
     for i in 0..top.len().saturating_sub(1) as u32 {
         let (l, r) = (i * 3, i * 3 + 3);
@@ -236,9 +263,12 @@ fn voice_line(painter: &Painter, levels: &VecDeque<Levels>, rect: Rect, y: f32, 
         })
         .collect();
     let width = if held { 3.0 } else { 2.0 };
-    painter.add(Shape::line(points, Stroke::new(width, CORAL_BRIGHT)));
+    painter.add(Shape::line(
+        points,
+        Stroke::new(width, colors().coral_bright),
+    ));
     let grip = if held { 7.5 } else { 6.0 };
-    painter.circle_filled(pos2(right, y), grip, CORAL_BRIGHT);
+    painter.circle_filled(pos2(right, y), grip, colors().coral_bright);
     painter.circle_stroke(pos2(right, y), grip, super::stage::hairline());
 }
 

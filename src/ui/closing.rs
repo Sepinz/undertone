@@ -87,7 +87,7 @@ impl App {
             .show(ui.ctx(), |ui| {
                 ui.set_width(360.0);
                 let title = RichText::new("Save your changes?").font(display(22.0));
-                ui.label(title.color(INK));
+                ui.label(title.color(colors().ink));
                 ui.label(soft(about));
                 ui.add_space(8.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

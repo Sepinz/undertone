@@ -1,15 +1,14 @@
 //! Runs ffmpeg, which reads and writes the media files.
 
 use crate::dsp::SAMPLE_RATE;
+use crate::job::{Job, hidden};
 use crate::visual::schedule::FPS;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
 
 pub const MISSING: &str = "This needs ffmpeg, a free media tool. Install it by running \
     \"winget install Gyan.FFmpeg\" in a terminal, then try again.";
@@ -55,13 +54,7 @@ fn is_installed(folder: Option<&Path>) -> bool {
 }
 
 fn command() -> Result<Command> {
-    let mut command = Command::new(find().ok_or_else(|| anyhow!(MISSING))?);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut command = hidden(find().ok_or_else(|| anyhow!(MISSING))?);
     command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
     Ok(command)
 }
@@ -83,72 +76,6 @@ fn add_input<'c>(command: &'c mut Command, file: &Path) -> Result<&'c mut Comman
         .arg(file))
 }
 
-/// A running ffmpeg. Dropping it stops the process, so a cancelled export
-/// never leaves one behind.
-pub struct Job {
-    child: Child,
-    errors: Option<JoinHandle<String>>,
-}
-
-impl Job {
-    fn start(command: &mut Command) -> Result<Self> {
-        let mut child = command
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("Could not start ffmpeg")?;
-        let mut stderr = child.stderr.take().context("ffmpeg has no error output")?;
-        // Read on its own thread, or a chatty ffmpeg would block for ever.
-        let errors = std::thread::spawn(move || {
-            let mut kept = Vec::new();
-            let mut chunk = [0u8; 2048];
-            while let Ok(n @ 1..) = stderr.read(&mut chunk) {
-                kept.extend_from_slice(&chunk[..n]);
-                let extra = kept.len().saturating_sub(8192);
-                kept.drain(..extra);
-            }
-            String::from_utf8_lossy(&kept).into_owned()
-        });
-        Ok(Self {
-            child,
-            errors: Some(errors),
-        })
-    }
-
-    /// Waits for the end, and turns a failure into ffmpeg's own last words.
-    pub fn finish(mut self, cancel: &AtomicBool) -> Result<()> {
-        let status = loop {
-            if let Some(status) = self.child.try_wait()? {
-                break status;
-            }
-            if cancel.load(Ordering::Relaxed) {
-                bail!("Cancelled");
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        };
-        let said = self
-            .errors
-            .take()
-            .and_then(|e| e.join().ok())
-            .unwrap_or_default();
-        if status.success() {
-            return Ok(());
-        }
-        let reason = said.lines().rev().find(|l| !l.trim().is_empty());
-        bail!(
-            "ffmpeg stopped: {}",
-            reason.unwrap_or("no reason given").trim()
-        )
-    }
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        // Already finished is fine; there is nothing more to stop.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 /// An ffmpeg that we feed. Dropping `input` tells it there is no more.
 pub struct Encoder {
     pub input: ChildStdin,
@@ -157,7 +84,10 @@ pub struct Encoder {
 
 impl Encoder {
     fn start(command: &mut Command) -> Result<Self> {
-        let mut job = Job::start(command.stdin(Stdio::piped()).stdout(Stdio::null()))?;
+        let mut job = Job::start(
+            "ffmpeg",
+            command.stdin(Stdio::piped()).stdout(Stdio::null()),
+        )?;
         let input = job.child.stdin.take().context("ffmpeg takes no input")?;
         Ok(Self { input, job })
     }
@@ -256,7 +186,7 @@ pub fn decode_sound(
         .arg(output)
         .stdin(Stdio::null())
         .stdout(Stdio::null());
-    Job::start(&mut command)?.finish(cancel)
+    Job::start("ffmpeg", &mut command)?.finish(cancel)
 }
 
 /// Frames of the user's own video, cropped to fill, repeating for ever.
@@ -279,7 +209,7 @@ impl Film {
             .args(["-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        let mut job = Job::start(&mut command)?;
+        let mut job = Job::start("ffmpeg", &mut command)?;
         let output = job.child.stdout.take().context("ffmpeg has no output")?;
         Ok(Self {
             output,

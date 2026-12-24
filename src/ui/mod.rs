@@ -5,6 +5,7 @@ mod closing;
 mod depth;
 mod export_dialog;
 mod history;
+mod journey;
 mod picture;
 mod preview;
 mod sleep;
@@ -13,6 +14,7 @@ mod stage;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod voices;
 mod widgets;
 mod words;
 
@@ -21,8 +23,10 @@ use crate::dsp::mixer::{Assets, Levels};
 use crate::export::Running;
 use crate::model::{Project, templates};
 use crate::prepare::{Needs, Preparer};
+use crate::settings::Settings;
 use crate::speech::{self, Voice};
 use crate::store;
+use crate::voice_pack::Download;
 use closing::Leaving;
 use eframe::egui::{
     self, Align, CentralPanel, Color32, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers,
@@ -84,16 +88,27 @@ pub struct App {
     leaving: Option<Leaving>,
     may_close: bool,
     file: Option<PathBuf>,
+    settings: Settings,
+    /// Where the settings are kept, if anywhere.
+    settings_file: Option<PathBuf>,
 
     tab: Tab,
     action: Option<Action>,
     notice: Option<Notice>,
     show_export: bool,
+    show_voices: bool,
+    /// Natural voices on their way.
+    getting_voice: Option<Download>,
+    /// The project that asked for a voice is still open, so it may use it.
+    use_new_voice: bool,
     own_voice: bool,
     solo_voice: bool,
+    /// The Sound tab shows the end of the sound journey.
+    at_journey_end: bool,
 
     player: Player,
     levels: VecDeque<Levels>,
+    levels_at: Option<Instant>,
     recorder: Option<Recorder>,
     running: Option<Running>,
 
@@ -146,13 +161,20 @@ impl App {
             history: History::default(),
             session,
             file: None,
+            settings: Settings::default(),
+            settings_file: None,
             tab: Tab::Sound,
             action: None,
             notice: None,
             show_export: false,
+            show_voices: false,
+            getting_voice: None,
+            use_new_voice: false,
             own_voice: false,
             solo_voice: false,
+            at_journey_end: false,
             levels: VecDeque::with_capacity(depth::HISTORY),
+            levels_at: None,
             recorder: None,
             running: None,
             voices: Vec::new(),
@@ -170,9 +192,55 @@ impl App {
         }
     }
 
+    /// Uses the settings kept in `file`, and keeps them there from now on.
+    pub fn remember_settings_in(&mut self, file: PathBuf, ctx: &egui::Context) {
+        self.settings = Settings::load(&file);
+        self.settings_file = Some(file);
+        if self.settings.night {
+            self.show_look(ctx);
+        }
+    }
+
+    fn show_look(&self, ctx: &egui::Context) {
+        theme::set_night(ctx, self.settings.night);
+        let bar = if self.settings.night {
+            egui::SystemTheme::Dark
+        } else {
+            egui::SystemTheme::Light
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(bar));
+    }
+
+    fn change_settings(&mut self, settings: Settings, ctx: &egui::Context) {
+        if settings == self.settings {
+            return;
+        }
+        self.settings = settings;
+        self.show_look(ctx);
+        let kept = self.settings_file.as_ref().map(|file| settings.save(file));
+        if let Some(Err(error)) = kept {
+            self.say(format!("{error:#}"), true);
+        }
+    }
+
+    /// Goes dark for the night when a sleep timer is about to run.
+    fn dim_for_sleep(&mut self, ctx: &egui::Context) {
+        if self.settings.night_with_sleep && self.player.sleep_length().is_some() {
+            let night = Settings {
+                night: true,
+                ..self.settings
+            };
+            self.change_settings(night, ctx);
+        }
+    }
+
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_centered(|ui| {
-            ui.label(RichText::new("Undertone").font(display(23.0)).color(INK));
+            ui.label(
+                RichText::new("Undertone")
+                    .font(display(23.0))
+                    .color(colors().ink),
+            );
             ui.add_space(14.0);
             let name = TextEdit::singleline(&mut self.project.name)
                 .hint_text("Name this one")
@@ -199,6 +267,13 @@ impl App {
                 if ui.add(export).clicked() {
                     self.open_export();
                 }
+                if widgets::night_button(ui, self.settings.night).clicked() {
+                    let other = Settings {
+                        night: !self.settings.night,
+                        ..self.settings
+                    };
+                    self.change_settings(other, ui.ctx());
+                }
             });
         });
     }
@@ -212,7 +287,7 @@ impl App {
                 (Tab::Picture, "Picture"),
             ] {
                 let on = self.tab == tab;
-                let color = if on { INK } else { SOFT };
+                let color = if on { colors().ink } else { colors().soft };
                 let text = RichText::new(name).font(display(19.0)).color(color);
                 let button = egui::Button::selectable(on, text)
                     .fill(Color32::TRANSPARENT)
@@ -225,7 +300,7 @@ impl App {
                     })
                     .inner;
                 if on || response.hovered() || response.has_focus() {
-                    let color = if on { INK } else { SEA_PALE };
+                    let color = if on { colors().ink } else { colors().sea_pale };
                     let y = response.rect.bottom() + 1.0;
                     ui.painter()
                         .hline(response.rect.x_range(), y, Stroke::new(3.0, color));
@@ -252,13 +327,13 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::E) {
             self.open_export();
         }
-        if typing || self.show_export || self.leaving.is_some() {
+        if typing || self.show_export || self.show_voices || self.leaving.is_some() {
             return;
         }
         // A focused button already reacts to Space by itself.
         let button_focused = ui.memory(|m| m.focused().is_some());
         if !button_focused && pressed(Modifiers::NONE, Key::Space) {
-            self.toggle_play();
+            self.toggle_play(ui.ctx());
         }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
             || pressed(Modifiers::COMMAND, Key::Y)
@@ -274,7 +349,7 @@ impl App {
             .set(&self.project, &self.assets, self.solo_voice);
     }
 
-    fn toggle_play(&mut self) {
+    fn toggle_play(&mut self, ctx: &egui::Context) {
         if self.player.is_playing() {
             self.player.stop();
         } else if self.recorder.is_some() {
@@ -286,8 +361,11 @@ impl App {
                 self.notice = None;
             }
             self.levels.clear();
+            // It starts at the start, so show the start.
+            self.at_journey_end = false;
             self.push_to_player();
             self.player.play();
+            self.dim_for_sleep(ctx);
         }
     }
 
@@ -369,6 +447,7 @@ impl App {
             }
         }
         self.collect_recording();
+        self.collect_voice();
         self.collect_export();
         let old = |n: &Notice| !n.stays && n.since.elapsed() > Duration::from_secs(20);
         if self.notice.as_ref().is_some_and(old) {
@@ -380,15 +459,27 @@ impl App {
     fn plan_next_frame(&mut self, ui: &Ui, was_playing: bool) {
         // One more frame after the sound ends by itself, to show that it did.
         if was_playing || self.player.is_playing() {
-            if self.levels.len() == depth::HISTORY {
-                self.levels.pop_front();
+            // By the clock, so the waves move equally fast however often we draw.
+            const STEP: Duration = Duration::from_millis(30);
+            if self.levels_at.is_none_or(|at| at.elapsed() >= STEP) {
+                self.levels_at = Some(Instant::now());
+                if self.levels.len() == depth::HISTORY {
+                    self.levels.pop_front();
+                }
+                self.levels.push_back(self.player.levels());
             }
-            self.levels.push_back(self.player.levels());
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
-        } else if self.recorder.is_some() || self.running.is_some() {
+            // A color that pulses needs every single frame to look right.
+            let pulses = self.project.picture.color_hz.is_some();
+            let wait = if pulses { 12 } else { 33 };
+            ui.ctx().request_repaint_after(Duration::from_millis(wait));
+        } else if self.recorder.is_some() || self.running.is_some() || self.getting_voice.is_some()
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(80));
         } else if self.changed_at.is_some() {
             ui.ctx().request_repaint_after(SETTLE);
+        } else if self.preparing {
+            // The number of lines that are ready goes up.
+            ui.ctx().request_repaint_after(Duration::from_millis(400));
         }
     }
 }
@@ -419,7 +510,7 @@ impl eframe::App for App {
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .fill(MIST)
+                    .fill(colors().mist)
                     .inner_margin(Margin::symmetric(18, 0)),
             )
             .show(ui, |ui| self.header(ui));
@@ -427,7 +518,7 @@ impl eframe::App for App {
             .exact_size(392.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(MIST).inner_margin(Margin {
+            .frame(Frame::new().fill(colors().mist).inner_margin(Margin {
                 left: 18,
                 right: 4,
                 top: 2,
@@ -453,7 +544,7 @@ impl eframe::App for App {
             .exact_size(232.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(MIST).inner_margin(Margin {
+            .frame(Frame::new().fill(colors().mist).inner_margin(Margin {
                 left: 12,
                 right: 18,
                 top: 8,
@@ -461,7 +552,7 @@ impl eframe::App for App {
             }))
             .show(ui, |ui| self.depth_panel(ui));
         CentralPanel::default()
-            .frame(Frame::new().fill(MIST).inner_margin(Margin {
+            .frame(Frame::new().fill(colors().mist).inner_margin(Margin {
                 left: 12,
                 right: 18,
                 top: 2,
@@ -469,6 +560,7 @@ impl eframe::App for App {
             }))
             .show(ui, |ui| self.stage(ui));
         self.export_window(ui);
+        self.voices_window(ui);
         self.ask_before_leaving(ui);
         if let Some(action) = self.action.take() {
             self.act(action, ui.ctx(), frame);

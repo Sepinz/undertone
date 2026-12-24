@@ -22,23 +22,26 @@ impl App {
         let round = CornerRadius::same(10);
         match (&self.texture, &self.picture_problem) {
             (_, Some(problem)) => {
-                ui.painter().rect_filled(frame, round, SEA_DEEP);
+                ui.painter().rect_filled(frame, round, colors().sea_deep);
                 ui.painter().text(
                     frame.center(),
                     Align2::CENTER_CENTER,
                     problem,
                     FontId::proportional(14.5),
-                    CORAL_PALE,
+                    ON_DARK_CORAL,
                 );
             }
             (Some(texture), None) => {
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                let image =
-                    RectShape::filled(frame, round, Color32::WHITE).with_texture(texture.id(), uv);
+                // Only while falling asleep. Otherwise the picture is shown as
+                // it will be exported.
+                let asleep_soon = self.settings.night && self.player.sleep_left().is_some();
+                let light = Color32::from_gray(if asleep_soon { 105 } else { 255 });
+                let image = RectShape::filled(frame, round, light).with_texture(texture.id(), uv);
                 ui.painter().add(Shape::Rect(image));
             }
             (None, None) => {
-                ui.painter().rect_filled(frame, round, SEA_DEEP);
+                ui.painter().rect_filled(frame, round, colors().sea_deep);
             }
         }
         self.transport(ui);
@@ -84,13 +87,17 @@ impl App {
         ui.horizontal(|ui| {
             let playing = self.player.is_playing();
             if play_button(ui, playing).clicked() {
-                self.toggle_play();
+                self.toggle_play(ui.ctx());
             }
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let time = if playing { self.player.seconds() } else { 0.0 };
-                ui.label(RichText::new(clock(time)).font(display(21.0)).color(INK));
+                ui.label(
+                    RichText::new(clock(time))
+                        .font(display(21.0))
+                        .color(colors().ink),
+                );
                 self.sleep_menu(ui);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -106,7 +113,11 @@ impl App {
 
     fn notice_line(&mut self, ui: &mut Ui) {
         let Some(notice) = &self.notice else { return };
-        let color = if notice.is_problem { CORAL } else { SEA };
+        let color = if notice.is_problem {
+            colors().coral
+        } else {
+            colors().sea
+        };
         let text = RichText::new(&notice.text).color(color);
         let mut dismissed = false;
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -130,5 +141,5 @@ impl App {
 
 /// A thin outline used around dark areas.
 pub(super) fn hairline() -> Stroke {
-    Stroke::new(1.0, SEA_DEEP)
+    Stroke::new(1.0, colors().sea_deep)
 }

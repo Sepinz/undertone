@@ -1,5 +1,7 @@
 //! Project data: everything the user can change, and nothing else.
 
+use crate::journey::{Journey, ToneEnd};
+use crate::visual::{PALETTES, Shades, tone_color};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf, Prefix};
 
@@ -12,6 +14,9 @@ pub const MAX_LINES: usize = 500;
 pub const MAX_LINE_CHARS: usize = 300;
 /// Flashing faster than this can trigger seizures, so the app never does it.
 pub const MAX_FLASHES_PER_SECOND: f32 = 2.0;
+pub const MIN_COLOR_HZ: f32 = 0.5;
+/// A video has 30 pictures a second, too few to show anything much faster.
+pub const MAX_COLOR_HZ: f32 = 12.0;
 pub const MIN_DEPTH_DB: f32 = 0.0;
 pub const MAX_DEPTH_DB: f32 = 40.0;
 
@@ -191,6 +196,7 @@ pub enum Backdrop {
     Drift,
     Ripples,
     Stars,
+    Kaleidoscope,
     Plain,
     Image(PathBuf),
     Video(PathBuf),
@@ -210,6 +216,12 @@ pub enum TextMode {
 pub struct Picture {
     pub backdrop: Backdrop,
     pub palette: usize,
+    /// The first tone decides the colors instead of the palette.
+    pub tone_color: bool,
+    /// The picture slowly brightens and dims, to breathe along with.
+    pub breathe: bool,
+    /// The color pulses softly this many times a second.
+    pub color_hz: Option<f32>,
     pub text_mode: TextMode,
     pub text_opacity: f32,
     /// Fraction of picture height.
@@ -224,6 +236,9 @@ impl Default for Picture {
         Self {
             backdrop: Backdrop::Drift,
             palette: 0,
+            tone_color: false,
+            breathe: false,
+            color_hz: None,
             text_mode: TextMode::Faint,
             text_opacity: 0.25,
             text_size: 0.07,
@@ -305,6 +320,8 @@ pub struct Project {
     pub name: String,
     pub tones: Vec<ToneLayer>,
     pub ambience: Vec<AmbienceLayer>,
+    /// The sound at the end, when it changes over the length of the project.
+    pub journey: Option<Journey>,
     pub words: Words,
     pub picture: Picture,
     pub minutes: f32,
@@ -323,6 +340,7 @@ impl Default for Project {
                 kind: AmbienceKind::Rain,
                 volume: 0.6,
             }],
+            journey: None,
             words: Words::default(),
             picture: Picture::default(),
             minutes: 10.0,
@@ -343,6 +361,26 @@ fn fit(value: f32, low: f32, high: f32, fallback: f32) -> f32 {
     }
 }
 
+fn fit_tone(tone: &ToneLayer) -> ToneLayer {
+    ToneLayer {
+        hz: fit(tone.hz, MIN_HZ, MAX_HZ, 432.0),
+        beat_hz: fit(tone.beat_hz, 0.5, 45.0, 6.0),
+        volume: fit(tone.volume, 0.0, 1.0, 0.4),
+        ..tone.clone()
+    }
+}
+
+fn fit_ambience(layers: &[AmbienceLayer]) -> Vec<AmbienceLayer> {
+    layers
+        .iter()
+        .take(MAX_LAYERS)
+        .map(|layer| AmbienceLayer {
+            volume: fit(layer.volume, 0.0, 1.0, 0.5),
+            ..layer.clone()
+        })
+        .collect()
+}
+
 /// On a drive with a letter, like `C:\\`.
 fn is_local(path: &Path) -> bool {
     let first = path.components().next();
@@ -355,20 +393,23 @@ impl Project {
     /// A copy with every number inside its allowed range. Project files are
     /// editable by hand, so nothing read from disk is trusted.
     pub fn sanitized(&self) -> Self {
-        let tones = self.tones.iter().take(MAX_LAYERS).map(|t| ToneLayer {
-            hz: fit(t.hz, MIN_HZ, MAX_HZ, 432.0),
-            beat_hz: fit(t.beat_hz, 0.5, 45.0, 6.0),
-            volume: fit(t.volume, 0.0, 1.0, 0.4),
-            ..t.clone()
+        let tones: Vec<ToneLayer> = self.tones.iter().take(MAX_LAYERS).map(fit_tone).collect();
+        // Exactly one end for each tone.
+        let journey = self.journey.as_ref().map(|journey| Journey {
+            tones: tones
+                .iter()
+                .enumerate()
+                .map(|(i, tone)| {
+                    let end = journey.tones.get(i).copied();
+                    let end = end.unwrap_or(ToneEnd::of(tone)).applied_to(tone);
+                    ToneEnd::of(&fit_tone(&end))
+                })
+                .collect(),
+            ambience: fit_ambience(&journey.ambience),
+            depth_db: journey
+                .depth_db
+                .map(|db| fit(db, MIN_DEPTH_DB, MAX_DEPTH_DB, 18.0)),
         });
-        let ambience = self
-            .ambience
-            .iter()
-            .take(MAX_LAYERS)
-            .map(|a| AmbienceLayer {
-                volume: fit(a.volume, 0.0, 1.0, 0.5),
-                ..a.clone()
-            });
         let words = Words {
             speed: fit(self.words.speed, 0.5, 3.0, 1.0),
             gap_seconds: fit(self.words.gap_seconds, 0.0, 30.0, 1.5),
@@ -378,17 +419,21 @@ impl Project {
         };
         let p = &self.picture;
         let picture = Picture {
-            palette: p.palette % crate::visual::PALETTES.len(),
+            palette: p.palette % PALETTES.len(),
             text_opacity: fit(p.text_opacity, 0.02, 1.0, 0.25),
             text_size: fit(p.text_size, 0.02, 0.2, 0.07),
             flash_ms: fit(p.flash_ms, 30.0, 500.0, 60.0),
+            color_hz: p
+                .color_hz
+                .map(|hz| fit(hz, MIN_COLOR_HZ, MAX_COLOR_HZ, 10.0)),
             every_seconds: fit(p.every_seconds, 1.0 / MAX_FLASHES_PER_SECOND, 60.0, 5.0),
             ..p.clone()
         };
         Self {
             name: self.name.chars().take(80).collect(),
-            tones: tones.collect(),
-            ambience: ambience.collect(),
+            tones,
+            ambience: fit_ambience(&self.ambience),
+            journey,
             words,
             picture,
             minutes: fit(self.minutes, MIN_MINUTES, MAX_MINUTES, 10.0),
@@ -401,8 +446,10 @@ impl Project {
     /// A copy without files that live on another computer or have no full path.
     pub fn with_local_files_only(&self) -> Self {
         let mut safe = self.clone();
-        safe.ambience
-            .retain(|layer| !matches!(&layer.kind, AmbienceKind::File(p) if !is_local(p)));
+        let end = safe.journey.as_mut().map(|journey| &mut journey.ambience);
+        for layers in [Some(&mut safe.ambience), end].into_iter().flatten() {
+            layers.retain(|layer| !matches!(&layer.kind, AmbienceKind::File(p) if !is_local(p)));
+        }
         if matches!(&safe.words.source, VoiceSource::File(p) if !is_local(p)) {
             safe.words.source = VoiceSource::Spoken;
         }
@@ -413,6 +460,25 @@ impl Project {
         safe
     }
 
+    /// The colors of the picture.
+    pub fn shades(&self) -> Shades {
+        match self.tones.first() {
+            Some(tone) if self.picture.tone_color => tone_color::shades(tone.hz),
+            _ => PALETTES[self.picture.palette % PALETTES.len()].colors,
+        }
+    }
+
+    /// The speed for the color that follows the sound: the beat of the first tone,
+    /// or else the tone itself, lowered by octaves until a screen can show it.
+    pub fn color_hz_from_sound(&self) -> Option<f32> {
+        let tone = self.tones.first()?;
+        if tone.mode != ToneMode::Steady && (MIN_COLOR_HZ..=MAX_COLOR_HZ).contains(&tone.beat_hz) {
+            return Some(tone.beat_hz);
+        }
+        let octaves = (tone.hz / MAX_COLOR_HZ).log2().ceil().max(0.0);
+        Some(tone.hz / octaves.exp2())
+    }
+
     pub fn seconds(&self) -> f64 {
         f64::from(self.minutes) * 60.0
     }
@@ -420,7 +486,12 @@ impl Project {
     pub fn has_background(&self) -> bool {
         self.master > 0.0
             && (self.tones.iter().any(|t| t.volume > 0.0)
-                || self.ambience.iter().any(|a| a.volume > 0.0))
+                || self
+                    .journey
+                    .iter()
+                    .flat_map(|j| &j.tones)
+                    .any(|t| t.volume > 0.0)
+                || self.all_ambience().any(|a| a.volume > 0.0))
     }
 
     /// A safe file name made from the project name.
@@ -542,6 +613,7 @@ mod tests {
         p.words.layers = 200;
         p.words.depth_db = -50.0;
         p.picture.every_seconds = 0.001;
+        p.picture.color_hz = Some(500.0);
         p.picture.palette = 9_999;
         p.minutes = f32::INFINITY;
         p.tones = vec![p.tones[0].clone(); 100];
@@ -552,8 +624,39 @@ mod tests {
         assert_eq!(s.words.layers, 4);
         assert_eq!(s.words.depth_db, MIN_DEPTH_DB);
         assert!(1.0 / s.picture.every_seconds <= MAX_FLASHES_PER_SECOND);
-        assert!(s.picture.palette < crate::visual::PALETTES.len());
+        assert_eq!(s.picture.color_hz, Some(MAX_COLOR_HZ));
+        assert!(s.picture.palette < PALETTES.len());
         assert_eq!(s.minutes, 10.0);
+    }
+
+    #[test]
+    fn a_hostile_journey_is_repaired_too() {
+        let end = ToneEnd {
+            hz: 0.0,
+            beat_hz: f32::NAN,
+            volume: 7.0,
+        };
+        let far = AmbienceLayer {
+            kind: AmbienceKind::File(r"\\evil\share\a.mp3".into()),
+            volume: -1.0,
+        };
+        let p = Project {
+            tones: vec![ToneLayer::default(); 2],
+            journey: Some(Journey {
+                depth_db: Some(f32::NAN),
+                tones: vec![end],
+                ambience: vec![far; 50],
+            }),
+            ..Default::default()
+        };
+        let s = p.sanitized().with_local_files_only();
+        let journey = s.journey.unwrap();
+        assert_eq!(journey.depth_db, Some(18.0));
+        assert_eq!(journey.tones.len(), 2);
+        let first = journey.tones[0];
+        assert_eq!([first.hz, first.beat_hz, first.volume], [MIN_HZ, 6.0, 1.0]);
+        assert_eq!(journey.tones[1], ToneEnd::default());
+        assert!(journey.ambience.is_empty(), "no files from other computers");
     }
 
     #[test]
@@ -589,6 +692,23 @@ mod tests {
         assert_eq!(named("a/b:c"), "a b c");
         assert_eq!(named("..."), "Untitled");
         assert_eq!(named("  "), "Untitled");
+    }
+
+    #[test]
+    fn the_color_follows_the_sound() {
+        let mut p = Project::default();
+        for (hz, want) in [(432.0, 6.75), (528.0, 8.25), (20.0, 10.0), (2000.0, 7.8125)] {
+            p.tones = vec![ToneLayer {
+                hz,
+                ..Default::default()
+            }];
+            assert_eq!(p.color_hz_from_sound(), Some(want));
+        }
+        p.tones[0].mode = ToneMode::Binaural;
+        p.tones[0].beat_hz = 4.0;
+        assert_eq!(p.color_hz_from_sound(), Some(4.0));
+        p.tones.clear();
+        assert_eq!(p.color_hz_from_sound(), None);
     }
 
     #[test]

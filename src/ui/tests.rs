@@ -1,6 +1,7 @@
 //! Uses the whole window without a screen, a speaker or a microphone.
 
 use super::*;
+use crate::journey::Starter;
 use crate::model::{AmbienceKind, AmbienceLayer, Backdrop, FrameSize, TextMode, ToneMode};
 use eframe::App as _;
 use egui::{Event, PointerButton, RawInput, Rect, pos2};
@@ -132,6 +133,10 @@ fn every_screen_draws_in_every_state() {
             window.app.project.picture.backdrop = Backdrop::Image("missing.png".into());
             window.app.own_voice = mode == ToneMode::Pulse;
             window.app.show_export = mode == ToneMode::Binaural;
+            if mode != ToneMode::Steady {
+                window.app.project.begin_journey(Starter::RainToOcean);
+            }
+            window.app.at_journey_end = mode == ToneMode::Pulse;
             window.step(vec![]);
         }
         window.app.project = Project {
@@ -213,6 +218,103 @@ fn the_sleep_timer_waits_until_something_plays() {
         "it is not part of the project"
     );
     assert!(window.app.notice.is_none());
+}
+
+#[test]
+fn a_journey_end_is_changed_without_touching_the_start() {
+    let mut window = Window::open("journey", templates().remove(1).2);
+    let start = window.app.project.clone();
+    window.app.project.begin_journey(Starter::Own);
+    window.app.at_journey_end = true;
+    window.step(vec![]);
+    let mut tone = window.app.shown_tone(0);
+    tone.hz = 200.0;
+    window.app.change_tone(0, tone);
+    window.app.shown_ambience().clear();
+    window.step(vec![]);
+    let project = &window.app.project;
+    assert_eq!(project.tones, start.tones);
+    assert_eq!(project.ambience, start.ambience);
+    let end = project.sound_at(1.0);
+    assert_eq!(end.tones[0].hz, 200.0);
+    assert_eq!(end.ambience[0].volume, 0.0);
+
+    window.app.add_tone();
+    window.step(vec![]);
+    let journey = window.app.project.journey.as_ref().unwrap();
+    assert_eq!(journey.tones.len(), window.app.project.tones.len());
+
+    window.app.undo();
+    window.app.undo();
+    window.step(vec![]);
+    assert!(window.app.project.journey.is_none());
+    assert_eq!(window.app.project, start);
+    assert_eq!(*window.app.shown_ambience(), start.ambience);
+}
+
+#[test]
+fn words_can_sink_along_the_journey() {
+    let mut window = Window::open("sink", Project::default());
+    window.app.project.begin_journey(Starter::WordsSink);
+    window.step(vec![]);
+    let [start, end] = [0.0, 1.0].map(|t| window.app.project.sound_at(t).depth_db);
+    assert!(start < 6.0 && end > 15.0, "{start} {end}");
+    window.app.at_journey_end = true;
+    window.click(500.0, 740.0);
+    let project = &window.app.project;
+    assert_eq!(project.sound_at(0.0).depth_db, start, "only the end moved");
+    assert!(project.sound_at(1.0).depth_db > end);
+}
+
+#[test]
+fn a_natural_voice_that_is_missing_falls_back() {
+    let mut window = Window::open("natural", Project::default());
+    window.app.project.words.voice_id = "kokoro:nobody".into();
+    window.app.tab = Tab::Words;
+    window.app.show_voices = true;
+    window.step(vec![]);
+    for _ in 0..600 {
+        if !window.app.preparing {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        window.step(vec![]);
+    }
+    assert_eq!(
+        window.app.assets.voice.len(),
+        Project::default().words.lines().len()
+    );
+    window.app.show_voices = false;
+    window.step(vec![]);
+}
+
+#[test]
+fn the_night_look_is_remembered_and_follows_the_sleep_timer() {
+    let mut window = Window::open("night", Project::default());
+    let file = window.session.with_extension("settings");
+    let ctx = window.ctx.clone();
+    window.app.remember_settings_in(file.clone(), &ctx);
+    let day = colors().mist;
+    window.click(1035.0, 30.0);
+    assert!(window.app.settings.night, "the moon button works");
+    assert!(Settings::load(&file).night);
+    assert_ne!(colors().mist, day);
+    assert_eq!(ctx.global_style().visuals.panel_fill, colors().mist);
+    window.click(1035.0, 30.0);
+    assert_eq!(colors().mist, day);
+
+    window.app.dim_for_sleep(&ctx);
+    assert!(!window.app.settings.night, "no timer, no change");
+    window.app.player.set_sleep(Some(Duration::from_secs(900)));
+    window.app.dim_for_sleep(&ctx);
+    assert!(window.app.settings.night);
+    window.app.settings = Settings {
+        night: false,
+        night_with_sleep: false,
+    };
+    window.app.dim_for_sleep(&ctx);
+    assert!(!window.app.settings.night, "the choice is respected");
+    std::fs::remove_file(file).unwrap();
 }
 
 /// Asks the window to close the way Windows does, and says if it refused.

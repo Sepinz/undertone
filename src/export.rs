@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 const BLOCK: usize = 4096;
+/// Frames between two steps of a sound journey, far too small to hear.
+const TRAVEL_EVERY: u64 = 256;
 /// How long the user's own video blends into its beginning.
 const FILM_BLEND: u32 = 20;
 
@@ -107,8 +109,7 @@ impl Export<'_> {
             ensure!(ffmpeg::find().is_some(), ffmpeg::MISSING);
         }
         let used = project
-            .ambience
-            .iter()
+            .all_ambience()
             .filter_map(|layer| match &layer.kind {
                 AmbienceKind::File(path) => Some(path),
                 _ => None,
@@ -171,6 +172,9 @@ impl Export<'_> {
         mixer.restart_voice();
         let mut block = Vec::with_capacity(BLOCK * 2);
         for frame in 0..total {
+            if frame % TRAVEL_EVERY == 0 {
+                mixer.travel_to(frame as f64 / f64::from(SR));
+            }
             let gain = fade_gain(frame, total, project.fade_seconds);
             block.extend(mixer.step().map(|s| s * gain));
             if block.len() == BLOCK * 2 || frame + 1 == total {
@@ -233,15 +237,18 @@ impl Export<'_> {
         } else {
             Vec::new()
         };
-        let mut renderer = Renderer::new(&project.picture, &lines, width, height)?;
+        let mut renderer =
+            Renderer::new(&project.picture, project.shades(), &lines, width, height)?;
         let mut film = match &project.picture.backdrop {
             Backdrop::Video(path) => {
                 let frames = (ffmpeg::seconds_of(path)? * f64::from(FPS)) as u32;
-                renderer.fit_film(frames.saturating_sub(FILM_BLEND));
+                let usable = frames.saturating_sub(FILM_BLEND).max(FPS);
+                renderer.fit_film(usable);
                 Some(LoopedFilm::open(
                     path,
                     width,
                     height,
+                    usable,
                     renderer.loop_frames(),
                 )?)
             }
@@ -265,19 +272,29 @@ impl Export<'_> {
     }
 }
 
-/// The user's video with its end blended into its beginning.
+/// The user's video, as often as the loop needs it. Every end is blended into the
+/// next beginning, also where the whole loop starts again.
 struct LoopedFilm<'p> {
     path: &'p Path,
     size: (u32, u32),
     main: Film,
     start: Option<Film>,
     frame: u32,
-    blend_from: u32,
+    loop_frames: u32,
+    /// How many times the video plays in one loop.
+    rounds: u32,
+    round: u32,
     mixed: Vec<u8>,
 }
 
 impl<'p> LoopedFilm<'p> {
-    fn open(path: &'p Path, width: u32, height: u32, loop_frames: u32) -> Result<Self> {
+    fn open(
+        path: &'p Path,
+        width: u32,
+        height: u32,
+        usable: u32,
+        loop_frames: u32,
+    ) -> Result<Self> {
         let mut main = Film::open(path, width, height)?;
         // The loop starts a little way in; the opening is what the end blends to.
         for _ in 0..FILM_BLEND {
@@ -289,13 +306,25 @@ impl<'p> LoopedFilm<'p> {
             main,
             start: None,
             frame: 0,
-            blend_from: loop_frames.saturating_sub(FILM_BLEND),
+            loop_frames,
+            rounds: loop_frames.div_ceil(usable).max(1),
+            round: 1,
             mixed: Vec::new(),
         })
     }
 
     fn next_frame(&mut self) -> Result<&[u8]> {
-        let into = self.frame.checked_sub(self.blend_from);
+        let end = u64::from(self.loop_frames) * u64::from(self.round) / u64::from(self.rounds);
+        let end = end as u32;
+        if self.frame == end
+            && let Some(start) = self.start.take()
+        {
+            // The new beginning has been blended in, so carry on with that one.
+            self.main = start;
+            self.round += 1;
+            return self.next_frame();
+        }
+        let into = (self.frame + FILM_BLEND).checked_sub(end);
         self.frame += 1;
         let current = self.main.next_frame()?;
         let Some(into) = into else {
@@ -327,8 +356,7 @@ fn unique() -> String {
 
 fn source_files(project: &Project) -> Vec<PathBuf> {
     let sounds = project
-        .ambience
-        .iter()
+        .all_ambience()
         .filter_map(|layer| match &layer.kind {
             AmbienceKind::File(path) => Some(path.clone()),
             _ => None,

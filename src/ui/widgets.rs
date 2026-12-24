@@ -18,15 +18,18 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &s
         ui.spacing_mut().button_padding.x = 4.0;
         for (option, label) in options {
             let on = value == option;
-            let text = RichText::new(*label).color(if on { SHELL } else { INK });
-            let fill = if on { SEA } else { WELL };
+            let text = RichText::new(*label).color(if on { colors().on_sea } else { colors().ink });
+            let fill = if on { colors().sea } else { colors().well };
             let button = Button::new(text)
                 .fill(fill)
                 .selected(on)
-                .stroke(Stroke::new(1.0, if on { SEA } else { LINE }))
+                .stroke(Stroke::new(
+                    1.0,
+                    if on { colors().sea } else { colors().line },
+                ))
                 .min_size(vec2(width, 30.0));
             ui.scope(|ui| {
-                ui.visuals_mut().selection.bg_fill = SEA;
+                ui.visuals_mut().selection.bg_fill = colors().sea;
                 if ui.add(button).clicked() {
                     *value = *option;
                 }
@@ -46,12 +49,12 @@ pub fn slider_row(
     ui.horizontal(|ui| {
         let label = row_label(ui, name);
         ui.spacing_mut().slider_width = (ui.available_width() - 74.0).max(60.0);
-        ui.visuals_mut().selection.bg_fill = SEA;
+        ui.visuals_mut().selection.bg_fill = colors().sea;
         let response = ui
             .add(Slider::new(value, range).show_value(false))
             .labelled_by(label.id);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(show(*value)).color(INK));
+            ui.label(RichText::new(show(*value)).color(colors().ink));
         });
         response
     })
@@ -69,7 +72,7 @@ pub fn row_label(ui: &mut Ui, name: &str) -> Response {
     let size = vec2(96.0, 26.0);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_width(size.x);
-        ui.label(RichText::new(name).color(SOFT))
+        ui.label(RichText::new(name).color(colors().soft))
     })
     .inner
 }
@@ -80,9 +83,9 @@ pub fn percent(value: f32) -> String {
 
 /// The one button that matters most in its place.
 pub fn strong_button(text: &str) -> Button<'static> {
-    Button::new(RichText::new(text.to_owned()).color(SHELL))
-        .fill(INK)
-        .stroke(Stroke::new(1.0, INK))
+    Button::new(RichText::new(text.to_owned()).color(colors().on_sea))
+        .fill(colors().strong)
+        .stroke(Stroke::new(1.0, colors().strong))
         .min_size(vec2(0.0, 32.0))
 }
 
@@ -124,26 +127,30 @@ pub fn sound_tile(ui: &mut Ui, name: &str, volume: f32, width: f32) -> Option<f3
     response.widget_info(|| WidgetInfo::slider(true, f64::from(shown), name));
     let round = CornerRadius::same(ROUND);
     let painter = ui.painter_at(rect.expand(3.0));
-    painter.rect_filled(rect, round, WELL);
+    painter.rect_filled(rect, round, colors().well);
     if shown > 0.0 {
         let mut filled = rect;
         filled.set_width(rect.width() * shown);
         painter
             .with_clip_rect(filled)
-            .rect_filled(rect, round, SEA_PALE);
+            .rect_filled(rect, round, colors().sea_pale);
         painter.vline(
             filled.right() - 1.0,
             rect.y_range().shrink(9.0),
-            Stroke::new(2.0, SEA),
+            Stroke::new(2.0, colors().sea),
         );
     }
     let edge = if response.hovered() || response.has_focus() {
-        Stroke::new(1.5, SEA)
+        Stroke::new(1.5, colors().sea)
     } else {
-        Stroke::new(1.0, LINE)
+        Stroke::new(1.0, colors().line)
     };
     painter.rect_stroke(rect, round, edge, StrokeKind::Inside);
-    let text = if shown > 0.0 { INK } else { SOFT };
+    let text = if shown > 0.0 {
+        colors().ink
+    } else {
+        colors().soft
+    };
     let font = FontId::proportional(14.5);
     let clipped = painter.with_clip_rect(rect.shrink2(vec2(10.0, 0.0)));
     clipped.text(
@@ -159,7 +166,7 @@ pub fn sound_tile(ui: &mut Ui, name: &str, volume: f32, width: f32) -> Option<f3
             Align2::RIGHT_CENTER,
             percent(shown),
             FontId::proportional(13.0),
-            SOFT,
+            colors().soft,
         );
     }
     wanted
@@ -200,14 +207,14 @@ pub fn pitch_ruler(ui: &mut Ui, hz: &mut f32) {
     response.widget_info(|| WidgetInfo::slider(true, f64::from(*hz), "Frequency in hertz"));
     let painter = ui.painter_at(rect);
     let base = rect.bottom() - 6.0;
-    painter.hline(track.x_range(), base, Stroke::new(1.0, SOFT));
+    painter.hline(track.x_range(), base, Stroke::new(1.0, colors().soft));
     for hundred in (20..100).step_by(10).chain((100..=2_000).step_by(100)) {
         let x = hz_to_x(hundred as f32, track);
-        painter.vline(x, base - 5.0..=base, Stroke::new(1.0, LINE));
+        painter.vline(x, base - 5.0..=base, Stroke::new(1.0, colors().line));
     }
     for (preset, _) in TONE_PRESETS {
         let x = hz_to_x(*preset, track);
-        painter.vline(x, base - 12.0..=base, Stroke::new(1.5, SEA));
+        painter.vline(x, base - 12.0..=base, Stroke::new(1.5, colors().sea));
     }
     let x = hz_to_x(*hz, track);
     let strong = if response.hovered() || response.has_focus() {
@@ -215,8 +222,12 @@ pub fn pitch_ruler(ui: &mut Ui, hz: &mut f32) {
     } else {
         2.0
     };
-    painter.vline(x, rect.top() + 6.0..=base, Stroke::new(strong, INK));
-    painter.circle_filled(pos2(x, rect.top() + 7.0), 5.0, INK);
+    painter.vline(
+        x,
+        rect.top() + 6.0..=base,
+        Stroke::new(strong, colors().ink),
+    );
+    painter.circle_filled(pos2(x, rect.top() + 7.0), 5.0, colors().ink);
 }
 
 /// A small square button with a drawn cross.
@@ -226,10 +237,10 @@ pub fn remove_button(ui: &mut Ui, what: &str) -> bool {
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, what));
     let color = if response.hovered() || response.has_focus() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), CORAL_PALE);
-        CORAL
+            .rect_filled(rect, CornerRadius::same(6), colors().coral_pale);
+        colors().coral
     } else {
-        SOFT
+        colors().soft
     };
     let c = rect.center();
     let stroke = Stroke::new(1.6, color);
@@ -240,41 +251,75 @@ pub fn remove_button(ui: &mut Ui, what: &str) -> bool {
     response.clicked()
 }
 
+/// A moon by day, a sun by night: what a click brings.
+pub fn night_button(ui: &mut Ui, night: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+    let name = if night { "Day look" } else { "Night look" };
+    let response = response.on_hover_text(name);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let lit = response.hovered() || response.has_focus();
+    let painter = ui.painter_at(rect);
+    if lit {
+        painter.rect_filled(rect, CornerRadius::same(ROUND), colors().sea_pale);
+    }
+    let (c, ink) = (rect.center(), colors().ink);
+    if night {
+        painter.circle_filled(c, 4.5, ink);
+        for i in 0..8 {
+            let way = eframe::egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
+            painter.line_segment([c + way * 7.5, c + way * 10.5], Stroke::new(1.8, ink));
+        }
+    } else {
+        let behind = if lit {
+            colors().sea_pale
+        } else {
+            colors().mist
+        };
+        painter.circle_filled(c, 8.5, ink);
+        painter.circle_filled(c + vec2(4.5, -3.0), 7.5, behind);
+    }
+    response
+}
+
 pub fn play_button(ui: &mut Ui, playing: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
     let name = if playing { "Stop" } else { "Play" };
     let response = response.on_hover_text(format!("{name} (Space)"));
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-    let fill = if response.hovered() { SEA } else { INK };
+    let fill = if response.hovered() {
+        colors().sea
+    } else {
+        colors().strong
+    };
     let c = rect.center();
     let painter = ui.painter();
     painter.circle_filled(c, 25.0, fill);
     if response.has_focus() {
-        painter.circle_stroke(c, 25.5, Stroke::new(2.0, SEA));
+        painter.circle_stroke(c, 25.5, Stroke::new(2.0, colors().sea));
     }
     if playing {
         let square = Rect::from_center_size(c, vec2(15.0, 15.0));
-        painter.rect_filled(square, CornerRadius::same(2), SHELL);
+        painter.rect_filled(square, CornerRadius::same(2), colors().on_sea);
     } else {
         let points = vec![
             c + vec2(-5.5, -9.0),
             c + vec2(-5.5, 9.0),
             c + vec2(9.5, 0.0),
         ];
-        painter.add(Shape::convex_polygon(points, SHELL, Stroke::NONE));
+        painter.add(Shape::convex_polygon(points, colors().on_sea, Stroke::NONE));
     }
     response
 }
 
 /// Four stripes showing a palette.
-pub fn swatch(ui: &mut Ui, name: &str, colors: &[[u8; 3]; 4], on: bool, width: f32) -> bool {
+pub fn swatch(ui: &mut Ui, name: &str, stripes: &[[u8; 3]; 4], on: bool, width: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     let response = response
         .on_hover_text(name)
         .on_hover_cursor(CursorIcon::PointingHand);
     response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
     let inner = rect.shrink(3.0);
-    for (i, [r, g, b]) in colors.iter().enumerate() {
+    for (i, [r, g, b]) in stripes.iter().enumerate() {
         let left = inner.left() + inner.width() * i as f32 / 4.0;
         let stripe = Rect::from_min_size(
             pos2(left, inner.top()),
@@ -299,8 +344,8 @@ pub fn swatch(ui: &mut Ui, name: &str, colors: &[[u8; 3]; 4], on: bool, width: f
             .rect_filled(stripe, round, Color32::from_rgb(*r, *g, *b));
     }
     let edge = match (on, response.hovered() || response.has_focus()) {
-        (true, _) => Stroke::new(2.0, INK),
-        (false, true) => Stroke::new(1.5, SEA),
+        (true, _) => Stroke::new(2.0, colors().ink),
+        (false, true) => Stroke::new(1.5, colors().sea),
         (false, false) => Stroke::NONE,
     };
     ui.painter()

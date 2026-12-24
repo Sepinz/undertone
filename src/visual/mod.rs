@@ -5,11 +5,14 @@ pub mod backdrop;
 pub mod renderer;
 pub mod schedule;
 pub mod text;
+pub mod tone_color;
+
+/// Four colors, dark to light.
+pub type Shades = [[u8; 3]; 4];
 
 pub struct Palette {
     pub name: &'static str,
-    /// Dark to light.
-    pub colors: [[u8; 3]; 4],
+    pub colors: Shades,
 }
 
 pub const PALETTES: &[Palette] = &[

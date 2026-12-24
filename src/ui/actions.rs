@@ -115,7 +115,7 @@ impl App {
 
     fn add_sound(&mut self, path: PathBuf) {
         let kind = AmbienceKind::File(path);
-        let layers = &mut self.project.ambience;
+        let layers = self.shown_ambience();
         if layers.iter().any(|layer| layer.kind == kind) {
             return;
         }

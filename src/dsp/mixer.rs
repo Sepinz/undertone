@@ -5,6 +5,7 @@ use super::pcm::{PcmFile, PcmLoop};
 use super::tone::Tone;
 use super::voice::{Clip, VOICE_RMS, VoiceTrack};
 use super::{Glide, NOMINAL_RMS, SR, Stereo, db_to_gain, slider_gain};
+use crate::journey::Sound;
 use crate::model::{AmbienceKind, Project};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -80,6 +81,10 @@ pub struct Levels {
 
 pub struct Mixer {
     project: Project,
+    /// The layers as they are at `progress` of the sound journey.
+    sound: Sound,
+    progress: f32,
+    has_background: bool,
     tones: Vec<Tone>,
     ambience: Vec<(Source, Glide)>,
     voice: VoiceTrack,
@@ -97,6 +102,9 @@ impl Mixer {
     pub fn new(project: &Project, assets: &Assets) -> Self {
         let mut mixer = Self {
             project: Project::default(),
+            sound: Sound::default(),
+            progress: 0.0,
+            has_background: false,
             tones: Vec::new(),
             ambience: Vec::new(),
             voice: VoiceTrack::new(assets.voice.clone()),
@@ -115,10 +123,12 @@ impl Mixer {
     /// Take in changed settings without restarting layers that did not change.
     pub fn update(&mut self, project: &Project, assets: &Assets) {
         self.project = project.sanitized();
+        self.sound = self.project.sound_at(self.progress);
+        self.has_background = self.project.has_background();
         self.tones
-            .resize_with(self.project.tones.len(), Tone::default);
-        self.ambience.truncate(self.project.ambience.len());
-        for (i, layer) in self.project.ambience.iter().enumerate() {
+            .resize_with(self.sound.tones.len(), Tone::default);
+        self.ambience.truncate(self.sound.ambience.len());
+        for (i, layer) in self.sound.ambience.iter().enumerate() {
             let files = &assets.files;
             let make = || {
                 let source = Source::new(&layer.kind, files, i as u32 + 1);
@@ -133,6 +143,16 @@ impl Mixer {
             }
         }
         self.voice.set_clips(&assets.voice);
+    }
+
+    /// Moves a sound journey to this many seconds after its start. Call it
+    /// often: the sound only changes when this is called.
+    pub fn travel_to(&mut self, seconds: f64) {
+        let progress = (seconds / self.project.seconds()).clamp(0.0, 1.0) as f32;
+        if self.project.journey.is_some() && progress != self.progress {
+            self.sound = self.project.sound_at(progress);
+        }
+        self.progress = progress;
     }
 
     pub fn restart_voice(&mut self) {
@@ -152,12 +172,12 @@ impl Mixer {
 
     pub fn step(&mut self) -> Stereo {
         let mut tones = [0.0f32; 2];
-        for (tone, layer) in self.tones.iter_mut().zip(&self.project.tones) {
+        for (tone, layer) in self.tones.iter_mut().zip(&self.sound.tones) {
             let s = tone.step(layer);
             tones = [tones[0] + s[0], tones[1] + s[1]];
         }
         let mut noise = [0.0f32; 2];
-        for ((source, volume), layer) in self.ambience.iter_mut().zip(&self.project.ambience) {
+        for ((source, volume), layer) in self.ambience.iter_mut().zip(&self.sound.ambience) {
             let gain = volume.step(slider_gain(layer.volume));
             let s = source.step();
             noise = [noise[0] + s[0] * gain, noise[1] + s[1] * gain];
@@ -182,13 +202,13 @@ impl Mixer {
             1.0
         } else {
             // With nothing to hide under, measure from a normal listening level.
-            let measured = self.project.has_background() && !words.silent;
+            let measured = self.has_background && !words.silent;
             let under = if measured { cover } else { NOMINAL_RMS };
             // Nothing covers a silent voice, so the depth line does not count.
             let depth = if words.silent {
                 SILENT_DEPTH_DB
             } else {
-                words.depth_db
+                self.sound.depth_db
             };
             under / VOICE_RMS * db_to_gain(-depth)
         };
@@ -355,6 +375,38 @@ mod tests {
         run(&mut updated, 0.5);
         updated.update(&p, &assets);
         assert_eq!(run(&mut steady, 0.1), run(&mut updated, 0.1));
+    }
+
+    #[test]
+    fn a_journey_changes_pitch_and_ambience_without_a_click() {
+        use crate::journey::Starter;
+        let mut p = project(AmbienceKind::Rain, 18.0);
+        p.words.enabled = false;
+        p.minutes = 0.25;
+        p.tones = vec![ToneLayer {
+            hz: 200.0,
+            waveform: crate::model::Waveform::Sine,
+            volume: 1.0,
+            ..Default::default()
+        }];
+        p.ambience[0].volume = 0.0;
+        p.begin_journey(Starter::Own);
+        p.journey.as_mut().unwrap().tones[0].hz = 400.0;
+        let mut mixer = Mixer::new(&p, &Assets::default());
+        let total = 15 * SR as usize;
+        let mut out = Vec::with_capacity(total);
+        for frame in 0..total + SR as usize {
+            if frame % 256 == 0 {
+                mixer.travel_to(frame as f64 / f64::from(SR));
+            }
+            out.push(mixer.step()[0]);
+        }
+        let start = &out[4_800..14_400];
+        let end = &out[total..];
+        assert!(level_at(start, 201.0) > 10.0 * level_at(start, 400.0));
+        assert!(level_at(end, 400.0) > 50.0 * level_at(end, 200.0));
+        let jump = out.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(jump.fold(0.0, f32::max) < 0.03);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use crate::ffmpeg::Film;
 use crate::model::{Backdrop, FrameSize, Picture, Project, TextMode};
+use crate::visual::Shades;
 use crate::visual::renderer::Renderer;
 use crate::visual::schedule::FPS;
 use eframe::egui::ColorImage;
@@ -13,6 +14,7 @@ const LONG_SIDE: u32 = 640;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     picture: Picture,
+    shades: Shades,
     lines: Vec<String>,
     size: (u32, u32),
 }
@@ -27,6 +29,7 @@ impl Look {
         };
         Self {
             picture: project.picture.clone(),
+            shades: project.shades(),
             lines: lines.into_iter().map(str::to_owned).collect(),
             size: preview_size(project.frame_size),
         }
@@ -70,7 +73,7 @@ impl Studio {
         };
         Ok(Self {
             look: look.clone(),
-            renderer: Renderer::new(&look.picture, &lines, w, h)?,
+            renderer: Renderer::new(&look.picture, look.shades, &lines, w, h)?,
             film,
             pixels: vec![0; (w * h * 4) as usize],
         })

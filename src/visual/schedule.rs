@@ -5,6 +5,9 @@ use crate::model::{Picture, TextMode};
 pub const FPS: u32 = 30;
 /// A loop is at least this long, so the backdrop has time to move.
 const MIN_LOOP_FRAMES: u32 = 24 * FPS;
+/// Room for three breaths of ten seconds. A loop holds whole breaths, so in a
+/// short one they would be too long or too short.
+const MIN_BREATHING_FRAMES: u32 = 30 * FPS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
@@ -20,6 +23,8 @@ pub struct Schedule {
     lines: usize,
     slot_frames: u32,
     flash_frames: Option<u32>,
+    /// Something keeps time in the picture, which a very short loop would bend.
+    keeps_time: bool,
     pub loop_frames: u32,
 }
 
@@ -32,11 +37,16 @@ impl Schedule {
         };
         let slot_frames = (picture.every_seconds * FPS as f32).round().max(1.0) as u32;
         let cycle = slot_frames * lines.max(1) as u32;
-        let loop_frames = if lines == 0 {
+        let shortest = if picture.breathe {
+            MIN_BREATHING_FRAMES
+        } else {
             MIN_LOOP_FRAMES
+        };
+        let loop_frames = if lines == 0 {
+            shortest
         } else {
             // Whole word cycles only, so no line is cut off where it repeats.
-            cycle * MIN_LOOP_FRAMES.div_ceil(cycle)
+            cycle * shortest.div_ceil(cycle)
         };
         let flash = (picture.flash_ms / 1000.0 * FPS as f32).round().max(1.0) as u32;
         Self {
@@ -44,6 +54,7 @@ impl Schedule {
             slot_frames,
             flash_frames: (picture.text_mode == TextMode::Flash)
                 .then_some(flash.min(slot_frames / 2).max(1)),
+            keeps_time: picture.breathe || picture.color_hz.is_some(),
             loop_frames,
         }
     }
@@ -53,6 +64,11 @@ impl Schedule {
     pub fn fit_film(&mut self, film_frames: u32) {
         const LONGEST: u32 = 10 * 60 * FPS;
         let film = film_frames.clamp(FPS, LONGEST);
+        let film = if self.keeps_time {
+            film * MIN_BREATHING_FRAMES.div_ceil(film)
+        } else {
+            film
+        };
         self.loop_frames = if self.lines == 0 {
             film
         } else {
@@ -150,6 +166,23 @@ mod tests {
         let mut quiet = Schedule::new(&picture(TextMode::Off, 2.0), 3);
         quiet.fit_film(777);
         assert_eq!(quiet.loop_frames, 777);
+    }
+
+    #[test]
+    fn a_short_film_does_not_bend_a_frequency() {
+        for film_seconds in [1, 3, 7, 29, 100] {
+            let picture = Picture {
+                text_mode: TextMode::Off,
+                color_hz: Some(0.5),
+                ..Default::default()
+            };
+            let mut s = Schedule::new(&picture, 0);
+            s.fit_film(film_seconds * FPS);
+            assert_eq!(s.loop_frames % (film_seconds * FPS), 0);
+            let seconds = s.loop_frames as f32 / FPS as f32;
+            let shown = (seconds * 0.5).round() / seconds;
+            assert!((shown - 0.5).abs() < 0.02, "{film_seconds} {shown}");
+        }
     }
 
     #[test]

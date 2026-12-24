@@ -39,7 +39,11 @@ fn label(length: Option<Duration>, left: Option<Duration>) -> String {
 impl App {
     pub(super) fn sleep_menu(&mut self, ui: &mut Ui) {
         let length = self.player.sleep_length();
-        let color = if length.is_some() { SEA } else { SOFT };
+        let color = if length.is_some() {
+            colors().sea
+        } else {
+            colors().soft
+        };
         let text = label(length, self.player.sleep_left());
         ui.scope(|ui| {
             ui.spacing_mut().button_padding = vec2(0.0, 1.0);
@@ -64,10 +68,14 @@ impl App {
         for (name, length) in [("Off", None)].into_iter().chain(lengths) {
             if ui.selectable_label(length == now, name).clicked() {
                 self.player.set_sleep(length);
+                self.dim_for_sleep(ui.ctx());
                 ui.close();
             }
         }
         ui.label(soft("It fades out over the last 5 minutes."));
+        let mut settings = self.settings;
+        ui.checkbox(&mut settings.night_with_sleep, "Also go dark");
+        self.change_settings(settings, ui.ctx());
     }
 }
 

@@ -4,6 +4,9 @@ use super::theme::*;
 use super::widgets::{choice, clock, row_label, slider_row};
 use super::{Action, App};
 use crate::model::{MAX_LINE_CHARS, MAX_LINES, VoiceSource};
+use crate::natural;
+use crate::phrases::{self, THEMES};
+use crate::voice_pack::{self, Pack};
 use eframe::egui::{
     Button, ComboBox, CornerRadius, ProgressBar, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
 };
@@ -38,15 +41,27 @@ impl App {
                         .margin(vec2(10.0, 8.0)),
                 );
             });
-        ui.label(soft(self.word_summary()));
-        ui.add_space(8.0);
-        ui.label(heading("Voice"));
+        ui.horizontal(|ui| {
+            ui.label(soft(self.word_summary()));
+            ui.with_layout(
+                eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                |ui| self.ready_made_menu(ui),
+            );
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(heading("Voice"));
+            ui.with_layout(
+                eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                |ui| self.natural_voices_button(ui),
+            );
+        });
         let mut own = matches!(self.project.words.source, VoiceSource::File(_)) || self.own_voice;
         let before = own;
         choice(
             ui,
             &mut own,
-            &[(false, "Windows voice"), (true, "My own voice")],
+            &[(false, "Computer voice"), (true, "My own voice")],
         );
         if own != before {
             self.own_voice = own;
@@ -57,7 +72,7 @@ impl App {
         if own {
             self.own_voice_controls(ui);
         } else {
-            self.windows_voice_controls(ui);
+            self.computer_voice_controls(ui);
         }
         let words = &mut self.project.words;
         slider_row(ui, "Pause", &mut words.gap_seconds, 0.0..=10.0, |v| {
@@ -73,10 +88,29 @@ impl App {
         });
     }
 
+    fn ready_made_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Ready-made…", |ui| {
+            ui.label(soft("Adds sentences you can change"));
+            for theme in THEMES {
+                let button = ui.button(theme.name).on_hover_text(theme.lines.join("\n"));
+                if button.clicked() {
+                    let words = &mut self.project.words;
+                    words.text = phrases::add_to(&words.text, theme);
+                    ui.close();
+                }
+            }
+        });
+    }
+
     fn word_summary(&self) -> String {
         let count = self.project.words.lines().len();
         if self.preparing {
-            return format!("{count} lines, preparing the voice…");
+            let ready = self.preparer.lines_ready();
+            return if ready > 0 && ready < count {
+                format!("Preparing the voice, {ready} of {count}…")
+            } else {
+                format!("{count} lines, preparing the voice…")
+            };
         }
         let speech: f32 = self.assets.voice.iter().map(|c| c.seconds()).sum();
         let pauses = self.assets.voice.len() as f32 * self.project.words.gap_seconds;
@@ -93,22 +127,41 @@ impl App {
         }
     }
 
-    fn windows_voice_controls(&mut self, ui: &mut Ui) {
+    fn computer_voice_controls(&mut self, ui: &mut Ui) {
         let words = &mut self.project.words;
-        let chosen = self
-            .voices
-            .iter()
-            .find(|v| v.id == words.voice_id)
-            .map_or("Default voice", |v| v.name.as_str());
+        let natural = natural::find(&words.voice_id);
+        let chosen = match natural {
+            Some(voice) => voice.name,
+            None => self
+                .voices
+                .iter()
+                .find(|v| v.id == words.voice_id)
+                .map_or("Default voice", |v| v.name.as_str()),
+        };
         ComboBox::from_id_salt("voice")
             .width(ui.available_width())
+            .height(420.0)
             .selected_text(chosen)
             .show_ui(ui, |ui| {
+                for pack in Pack::ALL
+                    .into_iter()
+                    .filter(|p| voice_pack::is_installed(*p))
+                {
+                    for voice in natural::VOICES.iter().filter(|v| v.pack == pack) {
+                        ui.selectable_value(&mut words.voice_id, voice.id.into(), voice.name);
+                    }
+                    ui.separator();
+                }
                 ui.selectable_value(&mut words.voice_id, String::new(), "Default voice");
                 for voice in &self.voices {
                     ui.selectable_value(&mut words.voice_id, voice.id.clone(), &voice.name);
                 }
             });
+        if natural.is_some_and(|voice| !voice_pack::is_installed(voice.pack)) {
+            ui.label(soft(
+                "This voice is not on this computer yet, so the Windows voice speaks.",
+            ));
+        }
         slider_row(ui, "Speed", &mut words.speed, 0.5..=3.0, |v| {
             format!("{v:.1}×")
         });
@@ -119,8 +172,8 @@ impl App {
         let Some(recorder) = &self.recorder else {
             return;
         };
-        let stop = Button::new(RichText::new("Stop recording").color(SHELL))
-            .fill(CORAL)
+        let stop = Button::new(RichText::new("Stop recording").color(colors().on_sea))
+            .fill(colors().coral)
             .stroke(Stroke::NONE);
         ui.horizontal(|ui| {
             if ui.add(stop).clicked() {
@@ -130,7 +183,7 @@ impl App {
         });
         ui.add(
             ProgressBar::new(recorder.level().min(1.0).sqrt())
-                .fill(CORAL)
+                .fill(colors().coral)
                 .desired_height(6.0)
                 .corner_radius(CornerRadius::same(3)),
         );
@@ -155,7 +208,7 @@ impl App {
         } else {
             ui.label(soft(
                 "Read your lines aloud. The recording repeats and stays on this computer. Until \
-                 then you hear the Windows voice.",
+                 then you hear the computer voice.",
             ));
         }
         ui.label(soft("The lines above still appear on the picture."));

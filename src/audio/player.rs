@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -33,8 +33,18 @@ struct Shared {
     /// The sleep timer ended the sound, and nobody was told yet.
     fell_asleep: AtomicBool,
     frames: AtomicU64,
+    /// How far the sound journey was moved ahead of the clock, in frames.
+    skipped: AtomicI64,
     levels: Mutex<Levels>,
     problem: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn journey_seconds(&self) -> f64 {
+        let played = self.frames.load(Ordering::Relaxed) as i64;
+        let at = played + self.skipped.load(Ordering::Relaxed);
+        at.max(0) as f64 / f64::from(SAMPLE_RATE)
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -60,6 +70,7 @@ impl Player {
             sleep: Mutex::default(),
             fell_asleep: AtomicBool::new(false),
             frames: AtomicU64::new(0),
+            skipped: AtomicI64::new(0),
             levels: Mutex::default(),
             problem: Mutex::default(),
         };
@@ -84,6 +95,7 @@ impl Player {
         self.shared.playing.store(true, Ordering::Relaxed);
         self.shared.lost_device.store(false, Ordering::Relaxed);
         self.shared.frames.store(0, Ordering::Relaxed);
+        self.shared.skipped.store(0, Ordering::Relaxed);
         self.shared.fell_asleep.store(false, Ordering::Relaxed);
         {
             let mut sleep = lock(&self.shared.sleep);
@@ -114,6 +126,19 @@ impl Player {
 
     pub fn seconds(&self) -> f64 {
         self.shared.frames.load(Ordering::Relaxed) as f64 / f64::from(SAMPLE_RATE)
+    }
+
+    /// How far along the sound journey is.
+    pub fn journey_seconds(&self) -> f64 {
+        self.shared.journey_seconds()
+    }
+
+    /// Moves the sound journey, while the clock and the voice run on.
+    pub fn jump_to(&self, seconds: f64) {
+        let played = self.shared.frames.load(Ordering::Relaxed) as i64;
+        let wanted = (seconds * f64::from(SAMPLE_RATE)) as i64;
+        let skipped = wanted - played;
+        self.shared.skipped.store(skipped, Ordering::Relaxed);
     }
 
     /// Stops the sound after `length`. While playing, it counts from now.
@@ -228,6 +253,7 @@ fn render(
             mixer.update(&project, &assets);
             mixer.set_solo_voice(solo);
         }
+        mixer.travel_to(shared.journey_seconds());
         for _ in 0..BLOCK {
             let gain = fade.step(target);
             for s in speed.next(|| mixer.step()) {
@@ -327,6 +353,20 @@ mod tests {
             }
             assert!(taken.abs_diff(SAMPLE_RATE as usize) <= 2, "{device}");
         }
+    }
+
+    #[test]
+    fn a_journey_can_be_moved_without_moving_the_clock() {
+        let player = Player::new(&Project::default());
+        player.shared.frames.store(480_000, Ordering::Relaxed);
+        assert_eq!(player.journey_seconds(), 10.0);
+        player.jump_to(300.0);
+        assert_eq!(player.journey_seconds(), 300.0);
+        player.shared.frames.store(528_000, Ordering::Relaxed);
+        assert_eq!(player.journey_seconds(), 301.0);
+        player.jump_to(0.0);
+        assert_eq!(player.journey_seconds(), 0.0);
+        assert_eq!(player.seconds(), 11.0);
     }
 
     #[test]

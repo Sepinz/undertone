@@ -1,11 +1,21 @@
 //! The Picture tab.
 
 use super::theme::*;
-use super::widgets::{choice, percent, slider_row, swatch};
+use super::widgets::{choice, percent, row_label, slider_row, swatch};
 use super::{Action, App};
-use crate::model::{Backdrop, FrameSize, MAX_FLASHES_PER_SECOND, TextMode};
-use crate::visual::PALETTES;
-use eframe::egui::Ui;
+use crate::model::{
+    Backdrop, FrameSize, MAX_COLOR_HZ, MAX_FLASHES_PER_SECOND, MIN_COLOR_HZ, TextMode,
+};
+use crate::visual::{PALETTES, tone_color};
+use eframe::egui::{DragValue, Ui};
+
+const COLOR_PRESETS: [(f32, &str); 5] = [
+    (0.5, "Very slow"),
+    (2.5, "Delta, sleep"),
+    (6.0, "Theta, drifting"),
+    (7.83, "Earth"),
+    (10.0, "Alpha, relaxed"),
+];
 
 /// The backdrop without its file, so it can be a choice in a row.
 #[derive(Clone, Copy, PartialEq)]
@@ -13,8 +23,14 @@ enum Kind {
     Drift,
     Ripples,
     Stars,
+    Kaleidoscope,
     Plain,
     Own,
+}
+
+/// 6.75 and 7.83, but 10 rather than 10.00.
+fn two_decimals(value: f64) -> String {
+    format!("{}", (value * 100.0).round() / 100.0)
 }
 
 impl App {
@@ -25,6 +41,7 @@ impl App {
             Backdrop::Drift => Kind::Drift,
             Backdrop::Ripples => Kind::Ripples,
             Backdrop::Stars => Kind::Stars,
+            Backdrop::Kaleidoscope => Kind::Kaleidoscope,
             Backdrop::Plain => Kind::Plain,
             Backdrop::Image(_) | Backdrop::Video(_) => Kind::Own,
         };
@@ -36,14 +53,19 @@ impl App {
                 (Kind::Drift, "Drift"),
                 (Kind::Ripples, "Ripples"),
                 (Kind::Stars, "Stars"),
-                (Kind::Plain, "Still"),
             ],
+        );
+        choice(
+            ui,
+            &mut kind,
+            &[(Kind::Kaleidoscope, "Kaleidoscope"), (Kind::Plain, "Still")],
         );
         if kind != now {
             picture.backdrop = match kind {
                 Kind::Drift => Backdrop::Drift,
                 Kind::Ripples => Backdrop::Ripples,
                 Kind::Stars => Backdrop::Stars,
+                Kind::Kaleidoscope => Backdrop::Kaleidoscope,
                 Kind::Plain | Kind::Own => Backdrop::Plain,
             };
         }
@@ -54,21 +76,45 @@ impl App {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             ui.label(soft(format!("Using {name}")));
         } else {
-            let width = (ui.available_width() - 40.0) / PALETTES.len() as f32;
+            let tone = self.project.tones.first().map(|tone| tone.hz);
+            let from_tone = picture.tone_color && tone.is_some();
+            let count = PALETTES.len() + usize::from(tone.is_some());
+            let width = (ui.available_width() - 8.0 * (count - 1) as f32) / count as f32;
             ui.horizontal(|ui| {
                 for (i, palette) in PALETTES.iter().enumerate() {
                     if swatch(
                         ui,
                         palette.name,
                         &palette.colors,
-                        picture.palette == i,
+                        picture.palette == i && !from_tone,
                         width,
                     ) {
                         picture.palette = i;
+                        picture.tone_color = false;
                     }
                 }
+                if let Some(hz) = tone
+                    && swatch(
+                        ui,
+                        "From your tone",
+                        &tone_color::shades(hz),
+                        from_tone,
+                        width,
+                    )
+                {
+                    picture.tone_color = true;
+                }
             });
+            if let Some(hz) = tone.filter(|_| from_tone) {
+                ui.label(soft(tone_color::explain(hz)));
+            }
         }
+        ui.checkbox(&mut picture.breathe, "Breathing light")
+            .on_hover_text(
+                "Slowly brightens and dims, about 6 times a minute. Breathe in as it brightens \
+                 and out as it dims, only as deep as feels good.",
+            );
+        self.color_frequency(ui);
         ui.add_space(12.0);
         self.words_on_screen(ui);
         ui.add_space(12.0);
@@ -83,6 +129,43 @@ impl App {
             (size, short)
         });
         choice(ui, &mut self.project.frame_size, &sizes);
+    }
+
+    fn color_frequency(&mut self, ui: &mut Ui) {
+        let from_sound = self.project.color_hz_from_sound();
+        let chosen = &mut self.project.picture.color_hz;
+        let mut on = chosen.is_some();
+        ui.checkbox(&mut on, "Frequency in the color")
+            .on_hover_text(
+                "The blue and green in the picture pulse softly, so the picture carries a \
+                 frequency of its own.",
+            );
+        *chosen = on.then(|| chosen.or(from_sound).unwrap_or(10.0));
+        let Some(hz) = chosen else { return };
+        ui.horizontal(|ui| {
+            row_label(ui, "Speed");
+            ui.add(
+                DragValue::new(hz)
+                    .range(MIN_COLOR_HZ..=MAX_COLOR_HZ)
+                    .speed(0.02)
+                    .custom_formatter(|hz, _| two_decimals(hz))
+                    .suffix(" Hz"),
+            );
+            ui.menu_button("Presets", |ui| {
+                let sound = from_sound.map(|hz| (hz, "Match your sound"));
+                for (preset, name) in sound.into_iter().chain(COLOR_PRESETS) {
+                    let number = two_decimals(preset.into());
+                    if ui.button(format!("{name}   {number} Hz")).clicked() {
+                        *hz = preset;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.label(soft(
+            "Press Play to see it. Leave this off if flashing light bothers you or anyone \
+             watching has epilepsy.",
+        ));
     }
 
     fn words_on_screen(&mut self, ui: &mut Ui) {

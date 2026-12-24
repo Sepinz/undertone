@@ -63,3 +63,6 @@ Filename: "{app}\Undertone.exe"; Description: "Open Undertone"; Flags: nowait po
 Type: files; Name: "{%TEMP}\undertone-cache\*.pcm"
 Type: files; Name: "{%TEMP}\undertone-cache\*.part"
 Type: dirifempty; Name: "{%TEMP}\undertone-cache"
+; The natural voices, which are big and can be downloaded again.
+Type: filesandordirs; Name: "{localappdata}\Undertone\Voices"
+Type: dirifempty; Name: "{localappdata}\Undertone"

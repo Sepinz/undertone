@@ -39,7 +39,11 @@ impl App {
             .frame(Frame::popup(&ui.ctx().global_style()).inner_margin(20))
             .show(ui.ctx(), |ui| {
                 ui.set_width(400.0);
-                ui.label(RichText::new("Export").font(display(22.0)).color(INK));
+                ui.label(
+                    RichText::new("Export")
+                        .font(display(22.0))
+                        .color(colors().ink),
+                );
                 ui.add_space(4.0);
                 if self.running.is_some() {
                     self.export_progress(ui);
@@ -107,9 +111,12 @@ impl App {
         };
         let format = project.format;
         ui.label(soft(format!("File size: {size}")));
+        if project.journey.is_some() {
+            ui.label(soft("Your sound journey takes the whole length."));
+        }
         let missing = format != Format::Wav && ffmpeg::find().is_none();
         if missing {
-            ui.label(RichText::new(ffmpeg::MISSING).color(CORAL));
+            ui.label(RichText::new(ffmpeg::MISSING).color(colors().coral));
         }
         ui.add_space(8.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -139,7 +146,7 @@ impl App {
         ui.label(text);
         ui.add(
             ProgressBar::new(part)
-                .fill(SEA)
+                .fill(colors().sea)
                 .desired_height(10.0)
                 .corner_radius(CornerRadius::same(5)),
         );
