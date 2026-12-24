@@ -49,18 +49,21 @@ pub fn open_session(path: &Path) -> Option<Project> {
     }
 }
 
-/// Writes beside the target first, so a crash cannot ruin the saved copy.
 pub fn save(path: &Path, project: &Project) -> Result<()> {
-    let part = path.with_extension(format!("{}.part", std::process::id()));
     let text = serde_json::to_string_pretty(project)?;
     ensure!(
         text.len() as u64 <= LARGEST,
         "This project has too much text to save."
     );
-    let written = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path));
-    written
+    replace(path, &text).with_context(|| format!("Could not save {}", path.display()))
+}
+
+/// Writes beside the target first, so a crash cannot ruin the saved copy.
+pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    std::fs::write(&part, text)
+        .and_then(|()| std::fs::rename(&part, path))
         .inspect_err(|_| drop(std::fs::remove_file(&part)))
-        .with_context(|| format!("Could not save {}", path.display()))
 }
 
 fn app_folder() -> Result<PathBuf> {
@@ -73,6 +76,11 @@ fn app_folder() -> Result<PathBuf> {
 /// Where the app's own settings are kept.
 pub fn settings_path() -> Option<PathBuf> {
     Some(app_folder().ok()?.join("settings.json"))
+}
+
+/// Where the person's own themes and presets are kept.
+pub fn presets_path() -> Option<PathBuf> {
+    Some(app_folder().ok()?.join("presets.json"))
 }
 
 /// The right to keep work in progress between runs. One window has it at a time.

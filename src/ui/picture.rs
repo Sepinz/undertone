@@ -5,7 +5,8 @@ use super::theme::*;
 use super::widgets::{choice, percent, row_label, slider_row, swatch};
 use super::{Action, App};
 use crate::model::{
-    Backdrop, FrameSize, MAX_COLOR_HZ, MAX_FLASHES_PER_SECOND, MIN_COLOR_HZ, TextMode,
+    Backdrop, FrameSize, MAX_COLOR_HZ, MAX_FLASHES_PER_SECOND, MAX_TEXT_SIZE, MIN_COLOR_HZ,
+    MIN_TEXT_SIZE, TextMode,
 };
 use crate::visual::{PALETTES, tone_color};
 use eframe::egui::{DragValue, Ui};
@@ -204,9 +205,13 @@ impl App {
             0.02..=1.0,
             percent,
         );
-        slider_row(ui, "Size", &mut picture.text_size, 0.02..=0.2, |v| {
-            format!("{:.0}", v * 100.0)
-        });
+        slider_row(
+            ui,
+            "Size",
+            &mut picture.text_size,
+            MIN_TEXT_SIZE..=MAX_TEXT_SIZE,
+            |v| format!("{:.0}", v * 100.0),
+        );
         let fastest = 1.0 / MAX_FLASHES_PER_SECOND;
         if follows_photos(picture) {
             ui.label(soft("One sentence from the Words tab on each photo."));
@@ -233,5 +238,6 @@ impl App {
             ));
         }
         ui.checkbox(&mut picture.scatter, "Move each line to a new spot");
+        ui.checkbox(&mut picture.mix_sizes, "Give each line a random size");
     }
 }

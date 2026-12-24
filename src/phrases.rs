@@ -121,12 +121,11 @@ pub const THEMES: &[Theme] = &[
     },
 ];
 
-/// `text` with the theme's lines after it, leaving out the ones already there.
-pub fn add_to(text: &str, theme: &Theme) -> String {
+/// `text` with a theme's lines after it, leaving out the ones already there.
+pub fn add_to<'a>(text: &'a str, theme: impl IntoIterator<Item = &'a str>) -> String {
     let there: Vec<String> = text.lines().map(|l| l.trim().to_lowercase()).collect();
     let new = theme
-        .lines
-        .iter()
+        .into_iter()
         .filter(|line| !there.contains(&line.to_lowercase()));
     let start = text.trim_end();
     let mut all: Vec<&str> = Vec::new();
@@ -144,12 +143,12 @@ mod tests {
 
     #[test]
     fn lines_are_added_once_and_nothing_is_lost() {
-        let calm = &THEMES[1];
-        let first = add_to("My own line\n\n", calm);
+        let calm = || THEMES[1].lines.iter().copied();
+        let first = add_to("My own line\n\n", calm());
         assert!(first.starts_with("My own line\nI breathe slowly\n"));
-        assert_eq!(add_to(&first, calm), first);
-        assert_eq!(add_to("", calm).lines().count(), calm.lines.len());
-        assert!(!add_to("i am CALM", calm).contains("\nI am calm"));
+        assert_eq!(add_to(&first, calm()), first);
+        assert_eq!(add_to("", calm()).lines().count(), calm().count());
+        assert!(!add_to("i am CALM", calm()).contains("\nI am calm"));
     }
 
     #[test]

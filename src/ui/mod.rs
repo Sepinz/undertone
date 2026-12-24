@@ -8,6 +8,7 @@ mod history;
 mod journey;
 mod photos;
 mod picture;
+mod presets;
 mod preview;
 mod sleep;
 mod sound;
@@ -25,6 +26,7 @@ use crate::dsp::mixer::{Assets, Levels};
 use crate::export::Running;
 use crate::model::{Project, templates};
 use crate::prepare::{Needs, Preparer};
+use crate::presets::Presets;
 use crate::settings::Settings;
 use crate::speech::{self, Voice};
 use crate::store;
@@ -36,6 +38,7 @@ use eframe::egui::{
 };
 use history::History;
 use photos::Thumbs;
+use presets::Asking;
 use preview::{Look, Preview};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -58,6 +61,7 @@ enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     New(usize),
+    NewFromOwn(usize),
     Open,
     Save,
     PickSound,
@@ -96,6 +100,10 @@ pub struct App {
     settings: Settings,
     /// Where the settings are kept, if anywhere.
     settings_file: Option<PathBuf>,
+    presets: Presets,
+    presets_file: Option<PathBuf>,
+    /// The question about one of the person's own presets.
+    asking: Option<Asking>,
 
     tab: Tab,
     action: Option<Action>,
@@ -171,6 +179,9 @@ impl App {
             file: None,
             settings: Settings::default(),
             settings_file: None,
+            presets: Presets::default(),
+            presets_file: None,
+            asking: None,
             tab: Tab::Sound,
             action: None,
             notice: None,
@@ -258,14 +269,7 @@ impl App {
                 .desired_width(210.0)
                 .margin(vec2(8.0, 6.0));
             ui.add(name);
-            ui.menu_button("New from…", |ui| {
-                for (i, (name, about, _)) in templates().iter().enumerate() {
-                    if ui.button(*name).on_hover_text(*about).clicked() {
-                        self.action = Some(Action::New(i));
-                        ui.close();
-                    }
-                }
-            });
+            self.new_from_menu(ui);
             if ui.button("Open…").clicked() {
                 self.action = Some(Action::Open);
             }
@@ -324,6 +328,9 @@ impl App {
     }
 
     fn shortcuts(&mut self, ui: &Ui) {
+        if self.asking.is_some() {
+            return;
+        }
         let typing = ui.ctx().text_edit_focused();
         let pressed = |modifiers, key| {
             ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)))
@@ -571,6 +578,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.stage(ui));
         self.export_window(ui);
         self.voices_window(ui);
+        self.preset_window(ui);
         self.ask_before_leaving(ui);
         if let Some(action) = self.action.take() {
             self.act(action, ui.ctx(), frame);

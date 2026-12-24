@@ -227,6 +227,10 @@ pub enum TextMode {
     Flash,
 }
 
+/// Fractions of the shorter side of the picture.
+pub const MIN_TEXT_SIZE: f32 = 0.02;
+pub const MAX_TEXT_SIZE: f32 = 0.2;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Picture {
@@ -240,11 +244,13 @@ pub struct Picture {
     pub color_hz: Option<f32>,
     pub text_mode: TextMode,
     pub text_opacity: f32,
-    /// Fraction of picture height.
+    /// Fraction of the shorter side of the picture.
     pub text_size: f32,
     pub flash_ms: f32,
     pub every_seconds: f32,
     pub scatter: bool,
+    /// Every line gets its own size, around `text_size`.
+    pub mix_sizes: bool,
     /// Kept while another backdrop is chosen, so nothing has to be picked twice.
     pub photos: Vec<PathBuf>,
     pub photo_seconds: f32,
@@ -266,6 +272,7 @@ impl Default for Picture {
             flash_ms: 60.0,
             every_seconds: 5.0,
             scatter: false,
+            mix_sizes: false,
             photos: Vec::new(),
             photo_seconds: 8.0,
             framed: false,
@@ -449,7 +456,7 @@ impl Project {
         let picture = Picture {
             palette: p.palette % PALETTES.len(),
             text_opacity: fit(p.text_opacity, 0.02, 1.0, 0.25),
-            text_size: fit(p.text_size, 0.02, 0.2, 0.07),
+            text_size: fit(p.text_size, MIN_TEXT_SIZE, MAX_TEXT_SIZE, 0.07),
             flash_ms: fit(p.flash_ms, 30.0, 500.0, 60.0),
             color_hz: p
                 .color_hz

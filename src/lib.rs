@@ -12,6 +12,7 @@ pub mod natural;
 pub mod night;
 pub mod phrases;
 pub mod prepare;
+pub mod presets;
 pub mod settings;
 pub mod speech;
 pub mod store;

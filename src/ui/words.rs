@@ -5,7 +5,6 @@ use super::widgets::{choice, clock, row_label, slider_row};
 use super::{Action, App};
 use crate::model::{MAX_LINE_CHARS, MAX_LINES, VoiceSource};
 use crate::natural;
-use crate::phrases::{self, THEMES};
 use crate::voice_pack::{self, Pack};
 use eframe::egui::{
     Button, ComboBox, CornerRadius, ProgressBar, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
@@ -85,20 +84,6 @@ impl App {
                 &mut words.layers,
                 &[(1, "1"), (2, "2"), (3, "3"), (4, "4")],
             );
-        });
-    }
-
-    fn ready_made_menu(&mut self, ui: &mut Ui) {
-        ui.menu_button("Ready-made…", |ui| {
-            ui.label(soft("Adds sentences you can change"));
-            for theme in THEMES {
-                let button = ui.button(theme.name).on_hover_text(theme.lines.join("\n"));
-                if button.clicked() {
-                    let words = &mut self.project.words;
-                    words.text = phrases::add_to(&words.text, theme);
-                    ui.close();
-                }
-            }
         });
     }
 

@@ -48,6 +48,9 @@ fn main() -> eframe::Result {
             if let Some(file) = store::settings_path() {
                 app.remember_settings_in(file, &cc.egui_ctx);
             }
+            if let Some(file) = store::presets_path() {
+                app.remember_presets_in(file);
+            }
             match given {
                 Some(path) => app.start_with(&path),
                 None if !keeps_work => app.explain_second_window(),

@@ -4,7 +4,9 @@ use super::closing::Leaving;
 use super::{Action, App};
 use crate::audio::recorder::Recorder;
 use crate::export::Running;
-use crate::model::{AmbienceKind, AmbienceLayer, Backdrop, MAX_LAYERS, VoiceSource, templates};
+use crate::model::{
+    AmbienceKind, AmbienceLayer, Backdrop, MAX_LAYERS, Project, VoiceSource, templates,
+};
 use crate::store;
 use eframe::egui::{Context, Ui};
 use rfd::FileDialog;
@@ -21,14 +23,25 @@ fn is_one_of(path: &Path, list: &[&str]) -> bool {
 
 impl App {
     pub(super) fn act(&mut self, action: Action, ctx: &Context, frame: &eframe::Frame) {
-        if matches!(action, Action::New(_) | Action::Open) && self.recorder.is_some() {
+        if matches!(
+            action,
+            Action::New(_) | Action::NewFromOwn(_) | Action::Open
+        ) && self.recorder.is_some()
+        {
             self.say("Stop the recording first.", true);
             return;
         }
         let dialog = FileDialog::new().set_parent(frame);
         match action {
             Action::New(i) => {
-                self.leave_for(Leaving::New(i), ctx);
+                if let Some((_, _, project)) = templates().into_iter().nth(i) {
+                    self.leave_for(Leaving::New(Box::new(project)), ctx);
+                }
+            }
+            Action::NewFromOwn(i) => {
+                if let Some(start) = self.presets.starts.get(i) {
+                    self.leave_for(Leaving::New(Box::new(start.project.clone())), ctx);
+                }
             }
             Action::Open => {
                 let picked = dialog
@@ -69,12 +82,10 @@ impl App {
         }
     }
 
-    pub(super) fn start_from_template(&mut self, i: usize) {
-        if let Some((_, _, project)) = templates().into_iter().nth(i) {
-            self.switch_to(project, None);
-            let text = "Started a new project. Ctrl+Z brings the old one back.";
-            self.say(text, false);
-        }
+    pub(super) fn start_from(&mut self, project: Project) {
+        self.switch_to(project, None);
+        let text = "Started a new project. Ctrl+Z brings the old one back.";
+        self.say(text, false);
     }
 
     /// Opens the file that a window was started for.

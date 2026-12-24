@@ -48,6 +48,13 @@ in each ear that beat softly together. Circling moves the tone around your head.
 person. They are an optional download (57 or 158 MB). After that they work without
 the internet, and your words never leave the computer.
 
+**Your own presets**: "Save my sentences", under Ready-made on the Words tab, keeps
+your sentences as a theme of your own. "Save this as a preset", under New from, keeps
+the sound, words and picture together, to start from again.
+
+**Random sizes**: "Give each line a random size", on the Picture tab, shows every
+sentence somewhere between half and double the size you chose.
+
 **My movie**, on the Picture tab: pick your own photos. They fade slowly into each
 other, with one of your sentences on each. "Kaleidoscope before and after" starts and
 ends the video calmly, up to 8 minutes on each side. "Add a song" plays your music

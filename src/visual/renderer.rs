@@ -6,8 +6,21 @@ use super::photos::{Album, load_cover};
 use super::schedule::{FPS, Schedule, Shown};
 use super::text::{Fonts, TextMask, draw_text};
 use crate::dsp::Rng;
-use crate::model::{Backdrop, Picture, TextMode};
+use crate::model::{Backdrop, MAX_TEXT_SIZE, MIN_TEXT_SIZE, Picture, TextMode};
 use anyhow::Result;
+
+/// Keeps the size of a line apart from where it is.
+const SIZE_DICE: u32 = 1_000_003;
+
+/// Chance that comes out the same every time a loop gets to this slot.
+fn dice(slot: u32, kind: u32) -> Rng {
+    let mut rng = Rng::new(slot.wrapping_add(kind));
+    // The first few draws of nearby seeds look alike, so skip them.
+    for _ in 0..4 {
+        rng.next_u32();
+    }
+    rng
+}
 
 pub struct Renderer {
     width: usize,
@@ -19,8 +32,8 @@ pub struct Renderer {
     still: Option<image::RgbaImage>,
     album: Option<Album>,
     fonts: Option<Fonts>,
-    /// Only the line on screen is kept, not all of them.
-    drawn: Option<(usize, TextMask)>,
+    /// Only the line on screen is kept, not all of them, and the size it has.
+    drawn: Option<(usize, f32, TextMask)>,
 }
 
 impl Renderer {
@@ -136,16 +149,17 @@ impl Renderer {
     }
 
     fn write_line(&mut self, canvas: &mut Canvas, shown: Shown) {
-        let ready = matches!(&self.drawn, Some((line, _)) if *line == shown.line);
+        let size = self.text_size(shown.slot);
+        let ready = matches!(&self.drawn, Some((line, s, _)) if (*line, *s) == (shown.line, size));
         if !ready {
-            let Some(fonts) = &mut self.fonts else { return };
-            // Tall pictures are narrow, so size by the shorter side.
-            let size = self.width.min(self.height) as f32 * self.picture.text_size;
-            let room = self.width as f32 * 0.84;
-            let mask = draw_text(fonts, &self.lines[shown.line], size, room);
-            self.drawn = Some((shown.line, mask));
+            let Some(mask) = self.draw_line(shown.line, size) else {
+                return;
+            };
+            self.drawn = Some((shown.line, size, mask));
         }
-        let Some((_, mask)) = &self.drawn else { return };
+        let Some((.., mask)) = &self.drawn else {
+            return;
+        };
         let (left, top) = self.position(mask, shown.slot);
         let opacity = self.picture.text_opacity * shown.strength;
         for_each_row(canvas, |y, row| {
@@ -166,17 +180,41 @@ impl Renderer {
         });
     }
 
+    fn draw_line(&mut self, line: usize, size: f32) -> Option<TextMask> {
+        let fonts = self.fonts.as_mut()?;
+        // Tall pictures are narrow, so size by the shorter side.
+        let side = self.width.min(self.height) as f32;
+        let room = self.width as f32 * 0.84;
+        let text = &self.lines[line];
+        let mask = draw_text(fonts, text, size * side, room);
+        // Chance may not make a long line too tall for the picture.
+        let chosen = self.picture.text_size;
+        if mask.height > self.height && size > chosen {
+            return Some(draw_text(fonts, text, chosen * side, room));
+        }
+        Some(mask)
+    }
+
+    /// How large a line is the time it shows in `slot`.
+    fn text_size(&self, slot: u32) -> f32 {
+        let chosen = self.picture.text_size;
+        if !self.picture.mix_sizes {
+            return chosen;
+        }
+        let low = (chosen / 2.0).max(MIN_TEXT_SIZE);
+        let high = (chosen * 2.0).min(MAX_TEXT_SIZE);
+        // By ratio, so that half and double the size are equally likely.
+        let size = low * (high / low).powf(dice(slot, SIZE_DICE).unit());
+        size.clamp(low, high)
+    }
+
     fn position(&self, mask: &TextMask, slot: u32) -> (usize, usize) {
         let room_x = self.width.saturating_sub(mask.width);
         let room_y = self.height.saturating_sub(mask.height);
         if !self.picture.scatter {
             return (room_x / 2, room_y / 2);
         }
-        let mut rng = Rng::new(slot + 1);
-        // The first few draws of nearby seeds look alike, so skip them.
-        for _ in 0..4 {
-            rng.next_u32();
-        }
+        let mut rng = dice(slot, 1);
         let pick = |room: usize, at: f32| (room as f32 * (0.06 + 0.88 * at)) as usize;
         (pick(room_x, rng.unit()), pick(room_y, rng.unit()))
     }
@@ -366,6 +404,67 @@ mod tests {
         };
         assert!(Renderer::new(&picture, SHADES, &[], W, H).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn mixed_sizes_differ_but_stay_around_the_chosen_one() {
+        let mut r = renderer(Backdrop::Plain, TextMode::Faint);
+        for chosen in [MIN_TEXT_SIZE, 0.07, MAX_TEXT_SIZE] {
+            r.picture.text_size = chosen;
+            r.picture.mix_sizes = false;
+            assert!((0..200).all(|slot| r.text_size(slot) == chosen));
+            r.picture.mix_sizes = true;
+            let sizes: Vec<f32> = (0..200).map(|slot| r.text_size(slot)).collect();
+            let (low, high) = (
+                (chosen / 2.0).max(MIN_TEXT_SIZE),
+                (chosen * 2.0).min(MAX_TEXT_SIZE),
+            );
+            assert!(sizes.iter().all(|s| (low..=high).contains(s)), "{chosen}");
+            let part = |s: &f32| (s / low).ln() / (high / low).ln();
+            let share = |from: f32, to: f32| {
+                let inside = sizes.iter().filter(|s| (from..to).contains(&part(s)));
+                inside.count() as f32 / sizes.len() as f32
+            };
+            for third in 0..3 {
+                let from = third as f32 / 3.0;
+                assert!(share(from, from + 1.0 / 3.0) > 0.2, "{chosen} {third}");
+            }
+            let same: Vec<f32> = (0..200).map(|slot| r.text_size(slot)).collect();
+            assert_eq!(sizes, same, "a loop repeats exactly");
+        }
+    }
+
+    #[test]
+    fn one_line_changes_size_from_one_time_to_the_next() {
+        let picture = Picture {
+            backdrop: Backdrop::Plain,
+            text_opacity: 1.0,
+            mix_sizes: true,
+            ..Default::default()
+        };
+        let mut r = Renderer::new(&picture, SHADES, &["I am calm"], W, H).unwrap();
+        let slot = r.schedule.slot_frames();
+        let heights: std::collections::HashSet<usize> = (0..4)
+            .map(|n| {
+                frame(&mut r, slot * n + slot / 2);
+                r.drawn.as_ref().unwrap().2.height
+            })
+            .collect();
+        assert!(heights.len() > 2, "{heights:?}");
+    }
+
+    #[test]
+    fn a_long_line_is_not_made_larger_than_the_picture() {
+        let text = "I am calm and steady today ".repeat(5);
+        let mut r = renderer(Backdrop::Plain, TextMode::Faint);
+        r.lines = vec![text];
+        r.picture.text_size = 0.09;
+        r.picture.mix_sizes = true;
+        for slot in 0..50 {
+            let size = r.text_size(slot);
+            let mask = r.draw_line(0, size).unwrap();
+            assert!(mask.height <= H as usize, "{slot} {}", mask.height);
+        }
     }
 
     #[test]

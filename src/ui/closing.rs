@@ -4,13 +4,14 @@
 use super::theme::*;
 use super::widgets::strong_button;
 use super::{Action, App};
+use crate::model::Project;
 use eframe::egui::{Align, Context, Frame, Id, Layout, Modal, RichText, Ui, ViewportCommand};
 use std::path::PathBuf;
 
 /// What the person is leaving the current project for.
 pub(super) enum Leaving {
     Close,
-    New(usize),
+    New(Box<Project>),
     Open(PathBuf),
 }
 
@@ -62,7 +63,7 @@ impl App {
                 self.may_close = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            Leaving::New(i) => self.start_from_template(i),
+            Leaving::New(project) => self.start_from(*project),
             Leaving::Open(path) => self.open_project(&path),
         }
     }

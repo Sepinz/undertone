@@ -154,8 +154,10 @@ fn main() -> eframe::Result {
         "Undertone tour",
         options,
         Box::new(move |cc| {
+            let mut app = App::new(&cc.egui_ctx, project, None);
+            app.remember_presets_in(folder.join("tour-presets.json"));
             Ok(Box::new(Tour {
-                app: App::new(&cc.egui_ctx, project, None),
+                app,
                 folder,
                 steps,
                 events: VecDeque::new(),

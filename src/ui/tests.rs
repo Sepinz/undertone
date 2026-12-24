@@ -357,7 +357,9 @@ fn closing_asks_only_when_work_would_be_lost() {
 fn going_to_another_project_asks_about_unsaved_work_first() {
     let mut window = Window::open("leaving", templates().remove(1).2);
     let ctx = window.ctx.clone();
-    window.app.leave_for(Leaving::New(2), &ctx);
+    window
+        .app
+        .leave_for(Leaving::New(Box::new(templates().remove(2).2)), &ctx);
     assert_eq!(
         window.app.project,
         templates().remove(2).2,
@@ -366,13 +368,17 @@ fn going_to_another_project_asks_about_unsaved_work_first() {
 
     window.app.project.words.depth_db = 30.0;
     let edited = window.app.project.clone();
-    window.app.leave_for(Leaving::New(3), &ctx);
+    window
+        .app
+        .leave_for(Leaving::New(Box::new(templates().remove(3).2)), &ctx);
     window.step(vec![]);
     assert_eq!(window.app.project, edited, "waits for the answer");
     window.app.leave_if_saved(&ctx);
     assert_eq!(window.app.project, edited, "not saved, so it stays");
 
-    window.app.leave_for(Leaving::New(3), &ctx);
+    window
+        .app
+        .leave_for(Leaving::New(Box::new(templates().remove(3).2)), &ctx);
     window.app.file = Some(window.session.clone());
     window.app.save_project(rfd::FileDialog::new());
     window.app.leave_if_saved(&ctx);
@@ -414,4 +420,55 @@ fn a_movie_of_photos_is_kept_when_another_backdrop_is_tried() {
     let kept = store::open_session(&window.session).unwrap();
     assert_eq!(kept.picture.photos.len(), 5);
     std::fs::remove_file(photo).unwrap();
+}
+
+#[test]
+fn own_themes_and_presets_can_be_kept_used_and_removed() {
+    use crate::presets::Kind;
+    let mut window = Window::open("presets", templates().remove(1).2);
+    assert!(!window.app.keep_preset(Kind::Start, "Mine"), "no place yet");
+    let file = window.session.with_extension("json");
+    window.app.remember_presets_in(file.clone());
+    window.app.project.words.text = "I made this".into();
+    window.app.project.minutes = 7.0;
+    assert!(window.app.keep_preset(Kind::Start, "Mine"));
+
+    // The window for the name takes typing at once, and Enter saves.
+    window.app.asking = Some(Asking::Name(Kind::Theme, String::new()));
+    window.step(vec![]);
+    window.step(vec![]);
+    window.step(vec![Event::Text("My words".into())]);
+    let enter = |pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    window.step(vec![enter(true), enter(false)]);
+    window.step(vec![]);
+    assert!(window.app.asking.is_none(), "answered");
+    assert_eq!(window.app.presets.themes[0].name, "My words");
+
+    window.app.project = templates().remove(0).2;
+    window.app.saved = Some(window.app.project.clone());
+    window.app.action = Some(Action::NewFromOwn(0));
+    window.step(vec![]);
+    let project = &window.app.project;
+    assert_eq!((project.name.as_str(), project.minutes), ("Mine", 7.0));
+    assert_eq!(project.words.text, "I made this");
+
+    // Another start of the app finds them again.
+    let mut later = Window::open("presets-later", Project::default());
+    later.app.remember_presets_in(file.clone());
+    assert_eq!(later.app.presets, window.app.presets);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn a_question_about_a_preset_does_not_follow_to_another_project() {
+    let mut window = Window::open("asking", templates().remove(1).2);
+    window.app.asking = Some(Asking::Name(crate::presets::Kind::Start, "Old".into()));
+    window.app.start_from(templates().remove(0).2);
+    assert!(window.app.asking.is_none());
 }

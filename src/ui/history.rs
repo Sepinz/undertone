@@ -70,6 +70,7 @@ impl App {
         self.own_voice = false;
         self.at_journey_end = false;
         self.use_new_voice = false;
+        self.asking = None;
     }
 
     /// For a window that starts with a file, so Undo cannot leave that file.
