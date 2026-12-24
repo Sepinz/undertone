@@ -7,14 +7,17 @@ words hidden underneath.
 
 ## Installing it
 
-Make `Undertone Setup.exe` first (see [Building it](#building-it)), then open it
-and press Next. It puts Undertone in the Start menu
-and brings ffmpeg along, so video, MP3 and M4A work right away. It needs no
-administrator password. Double-clicking a saved project then opens it.
+[Download Undertone-Setup.exe](https://github.com/Sepinz/undertone/releases/latest/download/Undertone-Setup.exe)
+(Windows 10 or 11, 64-bit), open it and press Next. It puts Undertone in the
+Start menu and brings ffmpeg along, so video, MP3 and M4A work right away. It
+needs no administrator password. Double-clicking a saved project then opens it.
+
+The setup file is not signed, so Windows may say it protected your PC. Press
+"More info", then "Run anyway".
 
 To remove it, use Windows Settings, Apps. Your projects and voice recordings stay.
 
-`Undertone.exe` also runs without installing. Then only WAV works, unless ffmpeg
+If you build it yourself, `Undertone.exe` also runs without installing. Then only WAV works, unless ffmpeg
 is on the computer: `winget install Gyan.FFmpeg`.
 
 ## Using it

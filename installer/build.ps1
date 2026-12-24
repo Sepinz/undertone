@@ -17,6 +17,14 @@ $ffmpeg = Find-First 'ffmpeg' "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.
 
 # Some build tools fail in very long folder paths, so build in a short one.
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = "$env:TEMP\undertone-build" }
+
+# Rust writes source paths into the program. Shorten them, so the folders and the
+# user name of whoever builds it are not in there. The last match wins.
+$env:CARGO_ENCODED_RUSTFLAGS = @(
+    "--remap-path-prefix=$env:USERPROFILE=home",
+    "--remap-path-prefix=$root=undertone",
+    "--remap-path-prefix=$env:CARGO_TARGET_DIR=build"
+) -join [char]0x1f
 & $cargo build --release --bin undertone --manifest-path "$root\Cargo.toml"
 if ($LASTEXITCODE) { throw 'The app did not build.' }
 
