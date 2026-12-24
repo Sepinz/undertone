@@ -1,0 +1,484 @@
+//! The window.
+
+mod actions;
+mod closing;
+mod depth;
+mod export_dialog;
+mod history;
+mod picture;
+mod preview;
+mod sleep;
+mod sound;
+mod stage;
+#[cfg(test)]
+mod tests;
+mod theme;
+mod widgets;
+mod words;
+
+use crate::audio::{player::Player, recorder::Recorder};
+use crate::dsp::mixer::{Assets, Levels};
+use crate::export::Running;
+use crate::model::{Project, templates};
+use crate::prepare::{Needs, Preparer};
+use crate::speech::{self, Voice};
+use crate::store;
+use closing::Leaving;
+use eframe::egui::{
+    self, Align, CentralPanel, Color32, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers,
+    Panel, RichText, ScrollArea, Stroke, TextEdit, TextureHandle, Ui, vec2,
+};
+use history::History;
+use preview::{Look, Preview};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+use theme::*;
+
+/// Wait for a pause in typing before speaking the lines again.
+const SETTLE: Duration = Duration::from_millis(600);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Sound,
+    Words,
+    Picture,
+}
+
+/// Things that need the window itself, done after the frame is laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    New(usize),
+    Open,
+    Save,
+    PickSound,
+    PickVoice,
+    PickBackdrop,
+    Record,
+    Export,
+    SaveAndLeave,
+}
+
+struct Notice {
+    text: String,
+    is_problem: bool,
+    /// Stays until it is dismissed, instead of going away by itself.
+    stays: bool,
+    file: Option<PathBuf>,
+    since: Instant,
+}
+
+pub struct App {
+    project: Project,
+    /// The project as of the last frame, to notice changes.
+    seen: Project,
+    /// The project before the change being made right now.
+    before_change: Option<Project>,
+    changed_at: Option<Instant>,
+    history: History,
+    session: Option<PathBuf>,
+    /// The project as it was last opened or saved, if that is known.
+    saved: Option<Project>,
+    /// What waits for an answer to the question about unsaved changes.
+    leaving: Option<Leaving>,
+    may_close: bool,
+    file: Option<PathBuf>,
+
+    tab: Tab,
+    action: Option<Action>,
+    notice: Option<Notice>,
+    show_export: bool,
+    own_voice: bool,
+    solo_voice: bool,
+
+    player: Player,
+    levels: VecDeque<Levels>,
+    recorder: Option<Recorder>,
+    running: Option<Running>,
+
+    voices: Vec<Voice>,
+    voices_coming: Receiver<Vec<Voice>>,
+    preparer: Preparer,
+    prepared_for: Option<Needs>,
+    asked_for: Option<Needs>,
+    preparing: bool,
+    /// Some sound or voice could not be prepared.
+    incomplete: bool,
+    assets: Assets,
+
+    preview: Preview,
+    texture: Option<TextureHandle>,
+    drawn: Option<(Look, u32)>,
+    picture_problem: Option<String>,
+}
+
+impl App {
+    /// `session` is where work in progress is kept, if anywhere.
+    pub fn new(ctx: &egui::Context, project: Project, session: Option<PathBuf>) -> Self {
+        theme::apply(ctx);
+        let wake = |ctx: &egui::Context| {
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        };
+        let (tell, voices_coming) = channel();
+        let woken = wake(ctx);
+        std::thread::spawn(move || {
+            // Without a list the default voice still works.
+            let _ = tell.send(speech::voices().unwrap_or_default());
+            woken();
+        });
+        // Work brought back from last time may never have been saved to a file.
+        let untouched = project == Project::default()
+            || templates()
+                .iter()
+                .any(|(_, _, template)| *template == project);
+        let saved = (session.is_none() || untouched).then(|| project.clone());
+        Self {
+            player: Player::new(&project),
+            seen: project.clone(),
+            saved,
+            leaving: None,
+            may_close: false,
+            project,
+            before_change: None,
+            changed_at: None,
+            history: History::default(),
+            session,
+            file: None,
+            tab: Tab::Sound,
+            action: None,
+            notice: None,
+            show_export: false,
+            own_voice: false,
+            solo_voice: false,
+            levels: VecDeque::with_capacity(depth::HISTORY),
+            recorder: None,
+            running: None,
+            voices: Vec::new(),
+            voices_coming,
+            preparer: Preparer::new(wake(ctx)),
+            prepared_for: None,
+            asked_for: None,
+            preparing: true,
+            incomplete: false,
+            assets: Assets::default(),
+            preview: Preview::new(wake(ctx)),
+            texture: None,
+            drawn: None,
+            picture_problem: None,
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new("Undertone").font(display(23.0)).color(INK));
+            ui.add_space(14.0);
+            let name = TextEdit::singleline(&mut self.project.name)
+                .hint_text("Name this one")
+                .char_limit(80)
+                .desired_width(210.0)
+                .margin(vec2(8.0, 6.0));
+            ui.add(name);
+            ui.menu_button("New from…", |ui| {
+                for (i, (name, about, _)) in templates().iter().enumerate() {
+                    if ui.button(*name).on_hover_text(*about).clicked() {
+                        self.action = Some(Action::New(i));
+                        ui.close();
+                    }
+                }
+            });
+            if ui.button("Open…").clicked() {
+                self.action = Some(Action::Open);
+            }
+            if ui.button("Save").clicked() {
+                self.action = Some(Action::Save);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let export = widgets::strong_button("Export…").min_size(vec2(104.0, 36.0));
+                if ui.add(export).clicked() {
+                    self.open_export();
+                }
+            });
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 20.0;
+            for (tab, name) in [
+                (Tab::Sound, "Sound"),
+                (Tab::Words, "Words"),
+                (Tab::Picture, "Picture"),
+            ] {
+                let on = self.tab == tab;
+                let color = if on { INK } else { SOFT };
+                let text = RichText::new(name).font(display(19.0)).color(color);
+                let button = egui::Button::selectable(on, text)
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::NONE);
+                let response = ui
+                    .scope(|ui| {
+                        ui.spacing_mut().button_padding = vec2(0.0, 5.0);
+                        ui.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
+                        ui.add(button)
+                    })
+                    .inner;
+                if on || response.hovered() || response.has_focus() {
+                    let color = if on { INK } else { SEA_PALE };
+                    let y = response.rect.bottom() + 1.0;
+                    ui.painter()
+                        .hline(response.rect.x_range(), y, Stroke::new(3.0, color));
+                }
+                if response.clicked() {
+                    self.tab = tab;
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+
+    fn shortcuts(&mut self, ui: &Ui) {
+        let typing = ui.ctx().text_edit_focused();
+        let pressed = |modifiers, key| {
+            ui.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)))
+        };
+        if pressed(Modifiers::COMMAND, Key::S) {
+            self.action = Some(Action::Save);
+        }
+        if pressed(Modifiers::COMMAND, Key::O) {
+            self.action = Some(Action::Open);
+        }
+        if pressed(Modifiers::COMMAND, Key::E) {
+            self.open_export();
+        }
+        if typing || self.show_export || self.leaving.is_some() {
+            return;
+        }
+        // A focused button already reacts to Space by itself.
+        let button_focused = ui.memory(|m| m.focused().is_some());
+        if !button_focused && pressed(Modifiers::NONE, Key::Space) {
+            self.toggle_play();
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y)
+        {
+            self.redo();
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.undo();
+        }
+    }
+
+    fn push_to_player(&self) {
+        self.player
+            .set(&self.project, &self.assets, self.solo_voice);
+    }
+
+    fn toggle_play(&mut self) {
+        if self.player.is_playing() {
+            self.player.stop();
+        } else if self.recorder.is_some() {
+            // The microphone would pick up the speakers.
+            self.say("Stop the recording first.", true);
+        } else {
+            self.retry_preparing();
+            if self.notice.as_ref().is_some_and(|n| !n.is_problem) {
+                self.notice = None;
+            }
+            self.levels.clear();
+            self.push_to_player();
+            self.player.play();
+        }
+    }
+
+    fn open_export(&mut self) {
+        self.show_export = true;
+        self.retry_preparing();
+    }
+
+    fn say(&mut self, text: impl Into<String>, is_problem: bool) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            is_problem,
+            stays: is_problem,
+            file: None,
+            since: Instant::now(),
+        });
+    }
+
+    fn notice_changes(&mut self) {
+        self.register_edit();
+        let settled = self.changed_at.is_some_and(|t| t.elapsed() >= SETTLE);
+        if settled {
+            self.changed_at = None;
+            self.close_change();
+            if let Err(error) = self.keep_session() {
+                self.say(format!("{error:#}"), true);
+            }
+        }
+        let needs = Needs::of(&self.project);
+        self.preparing = self.prepared_for.as_ref() != Some(&needs);
+        let first = self.asked_for.is_none();
+        if self.preparing
+            && self.asked_for.as_ref() != Some(&needs)
+            && (settled || first || self.changed_at.is_none())
+        {
+            self.preparer.request(needs.clone());
+            self.asked_for = Some(needs);
+        }
+    }
+
+    /// Something missing before may be there now, like a just installed ffmpeg.
+    fn retry_preparing(&mut self) {
+        if self.incomplete {
+            self.incomplete = false;
+            self.prepared_for = None;
+            self.asked_for = None;
+        }
+    }
+
+    fn keep_session(&self) -> anyhow::Result<()> {
+        match &self.session {
+            Some(path) => store::save(path, &self.project),
+            None => Ok(()),
+        }
+    }
+
+    /// Picks up whatever the background threads have finished.
+    fn collect(&mut self) {
+        if let Ok(voices) = self.voices_coming.try_recv() {
+            self.voices = voices;
+        }
+        if let Some(done) = self.preparer.newest() {
+            self.assets = done.assets;
+            self.prepared_for = Some(done.needs);
+            self.incomplete = !done.problems.is_empty();
+            if let Some(problem) = done.problems.into_iter().next() {
+                self.say(problem, true);
+            }
+            self.push_to_player();
+        }
+        if let Some(problem) = self.player.take_problem() {
+            self.say(problem, true);
+        }
+        if self.player.take_fell_asleep() {
+            self.say("The sleep timer stopped the sound.", false);
+            // It is read in the morning, not in the next few seconds.
+            if let Some(notice) = &mut self.notice {
+                notice.stays = true;
+            }
+        }
+        self.collect_recording();
+        self.collect_export();
+        let old = |n: &Notice| !n.stays && n.since.elapsed() > Duration::from_secs(20);
+        if self.notice.as_ref().is_some_and(old) {
+            self.notice = None;
+        }
+    }
+
+    /// Only redraw as often as something on screen is really changing.
+    fn plan_next_frame(&mut self, ui: &Ui, was_playing: bool) {
+        // One more frame after the sound ends by itself, to show that it did.
+        if was_playing || self.player.is_playing() {
+            if self.levels.len() == depth::HISTORY {
+                self.levels.pop_front();
+            }
+            self.levels.push_back(self.player.levels());
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        } else if self.recorder.is_some() || self.running.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
+        } else if self.changed_at.is_some() {
+            ui.ctx().request_repaint_after(SETTLE);
+        }
+    }
+}
+
+fn show_in_folder(file: &Path) {
+    let mut argument = std::ffi::OsString::from("/select,");
+    argument.push(file);
+    // If Explorer will not open, the message already names the file.
+    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let explorer = PathBuf::from(windows).join("explorer.exe");
+    let _ = std::process::Command::new(explorer).arg(argument).spawn();
+}
+
+impl eframe::App for App {
+    /// Also runs while the window is minimized, when `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.hold_close(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let was_playing = self.player.is_playing();
+        self.collect();
+        self.shortcuts(ui);
+        self.take_dropped_files(ui);
+        Panel::top("header")
+            .exact_size(60.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(MIST)
+                    .inner_margin(Margin::symmetric(18, 0)),
+            )
+            .show(ui, |ui| self.header(ui));
+        Panel::left("controls")
+            .exact_size(392.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(MIST).inner_margin(Margin {
+                left: 18,
+                right: 4,
+                top: 2,
+                bottom: 0,
+            }))
+            .show(ui, |ui| {
+                self.tabs(ui);
+                self.recording_controls(ui);
+                ScrollArea::vertical()
+                    .id_salt(self.tab as u8)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 12.0);
+                        match self.tab {
+                            Tab::Sound => self.sound_tab(ui),
+                            Tab::Words => self.words_tab(ui),
+                            Tab::Picture => self.picture_tab(ui),
+                        }
+                        ui.add_space(18.0);
+                    });
+            });
+        Panel::bottom("depth")
+            .exact_size(232.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(MIST).inner_margin(Margin {
+                left: 12,
+                right: 18,
+                top: 8,
+                bottom: 18,
+            }))
+            .show(ui, |ui| self.depth_panel(ui));
+        CentralPanel::default()
+            .frame(Frame::new().fill(MIST).inner_margin(Margin {
+                left: 12,
+                right: 18,
+                top: 2,
+                bottom: 0,
+            }))
+            .show(ui, |ui| self.stage(ui));
+        self.export_window(ui);
+        self.ask_before_leaving(ui);
+        if let Some(action) = self.action.take() {
+            self.act(action, ui.ctx(), frame);
+        }
+        self.notice_changes();
+        self.plan_next_frame(ui, was_playing);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Nowhere left to show a message; the last autosave is still there.
+        let _ = self.keep_session();
+    }
+}

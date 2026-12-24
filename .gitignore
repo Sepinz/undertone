@@ -1,0 +1,3 @@
+/target
+# Built programs: installer\build.ps1 makes them.
+/*.exe
