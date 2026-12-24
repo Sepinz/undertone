@@ -23,6 +23,9 @@ is on the computer: `winget install Gyan.FFmpeg`.
 
 ## Using it
 
+**[Read the guide](docs/GUIDE.md)** for step-by-step recipes: healing and rest, the
+chakras, the third eye, out-of-body practice and sleep.
+
 1. **Sound**: pick a tone (432, 528, any number from 20 to 2000 Hz) and ambience.
 2. **Words**: one sentence per line, or start with a ready-made theme. A computer
    voice reads them, or record your own.
