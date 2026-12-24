@@ -63,6 +63,12 @@ pub enum ToneMode {
     Binaural,
     /// The tone itself pulses, no headphones needed.
     Pulse,
+    /// Three pitches in each ear, one beat apart. They beat against each other
+    /// within each ear and between the ears.
+    Layered,
+    /// One pitch that reaches the ears at slightly shifting times, as if it
+    /// moves around the head.
+    Circling,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,11 +104,13 @@ pub enum AmbienceKind {
     White,
     Pink,
     Brown,
+    /// Pink noise that slowly circles from ear to ear.
+    Moving,
     File(PathBuf),
 }
 
 impl AmbienceKind {
-    pub const BUILT_IN: [AmbienceKind; 8] = [
+    pub const BUILT_IN: [AmbienceKind; 9] = [
         AmbienceKind::Rain,
         AmbienceKind::Ocean,
         AmbienceKind::Wind,
@@ -111,6 +119,7 @@ impl AmbienceKind {
         AmbienceKind::Pink,
         AmbienceKind::Brown,
         AmbienceKind::White,
+        AmbienceKind::Moving,
     ];
 
     pub fn label(&self) -> String {
@@ -123,6 +132,7 @@ impl AmbienceKind {
             Self::White => "White noise".into(),
             Self::Pink => "Pink noise".into(),
             Self::Brown => "Brown noise".into(),
+            Self::Moving => "Moving noise".into(),
             Self::File(path) => path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -423,6 +433,10 @@ impl Project {
             depth_db: journey
                 .depth_db
                 .map(|db| fit(db, MIN_DEPTH_DB, MAX_DEPTH_DB, 18.0)),
+            night: journey.night,
+            minutes_before: journey
+                .minutes_before
+                .map(|minutes| fit(minutes, MIN_MINUTES, MAX_MINUTES, 10.0)),
         });
         let words = Words {
             speed: fit(self.words.speed, 0.5, 3.0, 1.0),
@@ -680,12 +694,16 @@ mod tests {
                 depth_db: Some(f32::NAN),
                 tones: vec![end],
                 ambience: vec![far; 50],
+                night: true,
+                minutes_before: Some(f32::INFINITY),
             }),
             ..Default::default()
         };
         let s = p.sanitized().with_local_files_only();
         let journey = s.journey.unwrap();
         assert_eq!(journey.depth_db, Some(18.0));
+        let before = journey.minutes_before.unwrap();
+        assert!((MIN_MINUTES..=MAX_MINUTES).contains(&before));
         assert_eq!(journey.tones.len(), 2);
         let first = journey.tones[0];
         assert_eq!([first.hz, first.beat_hz, first.volume], [MIN_HZ, 6.0, 1.0]);

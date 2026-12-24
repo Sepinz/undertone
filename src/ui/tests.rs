@@ -123,6 +123,8 @@ fn every_screen_draws_in_every_state() {
             (ToneMode::Steady, TextMode::Off, FrameSize::Tall),
             (ToneMode::Binaural, TextMode::Faint, FrameSize::Square),
             (ToneMode::Pulse, TextMode::Flash, FrameSize::Wide720),
+            (ToneMode::Layered, TextMode::Off, FrameSize::Tall),
+            (ToneMode::Circling, TextMode::Faint, FrameSize::Square),
         ] {
             window.app.project = templates().remove(0).2;
             for tone in &mut window.app.project.tones {

@@ -38,7 +38,11 @@ impl App {
     fn show_journey_side(&mut self, end: bool) {
         self.at_journey_end = end;
         if self.player.is_playing() {
-            let at = if end { self.project.seconds() } else { 0.0 };
+            let at = if end {
+                self.project.journey_end_seconds()
+            } else {
+                0.0
+            };
             self.player.jump_to(at);
         }
     }
@@ -55,15 +59,22 @@ impl App {
                     stop = remove_button(ui, "Remove the journey and keep the start");
                 });
             });
+            let night = self.project.is_night();
+            let names = if night {
+                ["Falling asleep", "Deep sleep"]
+            } else {
+                ["Start", "End"]
+            };
             let mut end = self.at_journey_end;
-            choice(ui, &mut end, &[(false, "Start"), (true, "End")]);
+            choice(ui, &mut end, &[(false, names[0]), (true, names[1])]);
             if end != self.at_journey_end {
                 self.show_journey_side(end);
             }
-            ui.label(soft(if end {
-                "Everything below is how it sounds at the end."
-            } else {
-                "Everything below is how it sounds at the start."
+            ui.label(soft(match (night, end) {
+                (true, true) => "Everything below is how it sounds in deep sleep.",
+                (true, false) => "Everything below is how it sounds while falling asleep.",
+                (false, true) => "Everything below is how it sounds at the end.",
+                (false, false) => "Everything below is how it sounds at the start.",
             }));
             ui.horizontal(|ui| {
                 row_label(ui, "Takes");
@@ -78,7 +89,7 @@ impl App {
             });
             self.journey_position(ui);
             if stop {
-                self.project.journey = None;
+                self.project.end_journey();
                 self.at_journey_end = false;
             }
         });

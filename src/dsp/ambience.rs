@@ -133,6 +133,51 @@ impl Wave {
     }
 }
 
+const ECHOES: usize = 512;
+
+/// One noise for both ears, each with its own short echo. The echoes and the
+/// loudness go round a quarter and half a turn apart, so the noise circles.
+#[derive(Clone, Debug)]
+struct Circle {
+    past: [f32; ECHOES],
+    at: usize,
+    turn: f32,
+}
+
+impl Circle {
+    const SECONDS: f32 = 8.0;
+    /// The echo comes between 0.5 and 7.5 ms later.
+    const ECHO: (f32, f32) = (0.004 * SR, 0.0035 * SR);
+    const LEAN: f32 = 0.35;
+
+    fn new() -> Self {
+        Self {
+            past: [0.0; ECHOES],
+            at: 0,
+            turn: 0.0,
+        }
+    }
+
+    fn echo(&self, samples: f32) -> f32 {
+        let whole = samples as usize;
+        let part = samples - whole as f32;
+        let back = |n: usize| self.past[(self.at + ECHOES - n) % ECHOES];
+        back(whole) * (1.0 - part) + back(whole + 1) * part
+    }
+
+    fn step(&mut self, noise: f32) -> Stereo {
+        self.at = (self.at + 1) % ECHOES;
+        self.past[self.at] = noise;
+        self.turn = (self.turn + 1.0 / (Self::SECONDS * SR)).fract();
+        let (sin, cos) = (self.turn * TAU).sin_cos();
+        let (middle, sway) = Self::ECHO;
+        [(cos, sin), (sin, -sin)].map(|(echo, lean)| {
+            let sound = noise + 0.8 * self.echo(middle + sway * echo);
+            sound * (1.0 + Self::LEAN * lean)
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Ambience {
     kind: AmbienceKind,
@@ -145,6 +190,7 @@ pub struct Ambience {
     sparks: [Spark; 6],
     wander: [Wander; 3],
     waves: [Wave; 3],
+    circle: Circle,
 }
 
 impl Ambience {
@@ -171,6 +217,7 @@ impl Ambience {
             sparks: Default::default(),
             wander,
             waves,
+            circle: Circle::new(),
         }
     }
 
@@ -189,6 +236,7 @@ impl Ambience {
             AmbienceKind::White => (self.each(|s, _| s.rng.signed()), 1.73),
             AmbienceKind::Pink => (self.each(|s, ch| s.pink_noise(ch)), 1.0),
             AmbienceKind::Brown => (self.each(|s, ch| s.brown_noise(ch)), 3.07),
+            AmbienceKind::Moving => (self.moving(), 0.7),
             // Files are streamed by `pcm`, not generated.
             AmbienceKind::File(_) => ([0.0; 2], 0.0),
         };
@@ -201,6 +249,11 @@ impl Ambience {
 
     fn brown_noise(&mut self, ch: usize) -> f32 {
         self.brown[ch].step(&mut self.rng)
+    }
+
+    fn moving(&mut self) -> Stereo {
+        let noise = self.pink_noise(0);
+        self.circle.step(noise)
     }
 
     fn each(&mut self, mut make: impl FnMut(&mut Self, usize) -> f32) -> Stereo {
@@ -356,7 +409,29 @@ mod tests {
             let out = play(kind.clone(), 4);
             let (l, r) = (channel(&out, 0), channel(&out, 1));
             let dot = l.iter().zip(&r).map(|(l, r)| l * r).sum::<f32>() / l.len() as f32;
-            assert!(dot / (rms(&l) * rms(&r)) < 0.6, "{kind:?} is nearly mono");
+            // The moving one is a single noise that both ears follow.
+            let limit = if kind == AmbienceKind::Moving {
+                0.85
+            } else {
+                0.6
+            };
+            let same = dot / (rms(&l) * rms(&r));
+            assert!(same < limit, "{kind:?} is nearly mono: {same}");
+        }
+    }
+
+    #[test]
+    fn moving_noise_goes_from_ear_to_ear() {
+        let out = play(AmbienceKind::Moving, 16);
+        // How much louder the left ear is, in the second around this one.
+        let left = |second: f32| {
+            let from = ((second - 0.5) * SR) as usize;
+            let part = &out[from..from + SR as usize];
+            rms(&channel(part, 0)) / rms(&channel(part, 1))
+        };
+        for round in [0.0, 8.0] {
+            assert!(left(round + 2.0) > 1.4, "{}", left(round + 2.0));
+            assert!(left(round + 6.0) < 0.7, "{}", left(round + 6.0));
         }
     }
 

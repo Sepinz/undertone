@@ -25,6 +25,14 @@ const BOWL: Partials = &[
 
 const MAX_PARTIALS: usize = 5;
 
+/// Sound from the side reaches one ear about 0.65 ms before the other: each ear
+/// is half of that away from the middle.
+const EAR_DELAY: f64 = 0.000_325;
+/// Beyond this part of a turn, high pitches would seem to jump sides.
+const MAX_EAR_TURN: f64 = 0.2;
+/// A little softer than one tone, because the peaks of three add up.
+const LAYERED_LEVEL: f64 = 0.43;
+
 fn partials(waveform: Waveform) -> Partials {
     match waveform {
         Waveform::Sine => SINE,
@@ -41,6 +49,8 @@ pub struct Tone {
     swell_phase: f64,
     volume: Glide,
     pulse: Glide,
+    /// How far the tone circles, from 0 to 1.
+    circling: Glide,
 }
 
 impl Default for Tone {
@@ -51,6 +61,7 @@ impl Default for Tone {
             swell_phase: 0.0,
             volume: Glide::new(0.0, 0.05),
             pulse: Glide::new(1.0, 0.002),
+            circling: Glide::new(0.0, 0.05),
         }
     }
 }
@@ -62,15 +73,26 @@ impl Tone {
         let base = f64::from(layer.hz);
         // The beat is split around the chosen pitch, so the middle stays exact.
         let pitch = match layer.mode {
-            ToneMode::Binaural => [base - beat / 2.0, base + beat / 2.0],
-            ToneMode::Steady | ToneMode::Pulse => [base, base],
+            ToneMode::Binaural | ToneMode::Layered => [base - beat / 2.0, base + beat / 2.0],
+            ToneMode::Steady | ToneMode::Pulse | ToneMode::Circling => [base, base],
         };
         self.beat_phase = (self.beat_phase + beat / sr).fract();
         self.swell_phase = (self.swell_phase + 0.07 / sr).fract();
         let pulse = match layer.mode {
             ToneMode::Pulse => (0.5 - 0.5 * (self.beat_phase * TAU).cos()) as f32,
-            ToneMode::Steady | ToneMode::Binaural => 1.0,
+            // Three equal tones, one beat apart, are the middle one times this.
+            ToneMode::Layered => {
+                ((1.0 + 2.0 * (self.beat_phase * TAU).cos()) * LAYERED_LEVEL) as f32
+            }
+            ToneMode::Steady | ToneMode::Binaural | ToneMode::Circling => 1.0,
         };
+        let circling = f64::from(self.circling.step(match layer.mode {
+            ToneMode::Circling => 1.0,
+            _ => 0.0,
+        }));
+        let side = circling * (self.beat_phase * TAU).sin();
+        let shift = (base * EAR_DELAY).min(MAX_EAR_TURN) * side;
+        let shift = [shift, -shift];
         let swell = match layer.waveform {
             Waveform::Bowl => 0.75 + 0.25 * (self.swell_phase * TAU).sin() as f32,
             Waveform::Sine | Waveform::Warm => 1.0,
@@ -88,7 +110,7 @@ impl Tone {
                 .zip(self.phase[ear].iter_mut())
                 .map(|((ratio, level), phase)| {
                     *phase = (*phase + pitch[ear] * ratio / sr).fract();
-                    (*phase * TAU).sin() as f32 * level
+                    ((*phase + shift[ear] * ratio) * TAU).sin() as f32 * level
                 })
                 .sum();
             sum * gain
@@ -153,6 +175,93 @@ mod tests {
         let around = |centre: usize| rms(&out[centre - 480..centre + 480]);
         let (trough, peak) = (around(48_000), around(54_000));
         assert!(peak > 10.0 * trough, "peak {peak} trough {trough}");
+    }
+
+    #[test]
+    fn layered_gives_each_ear_three_pitches() {
+        let layer = ToneLayer {
+            hz: 206.0,
+            beat_hz: 4.0,
+            mode: ToneMode::Layered,
+            waveform: Waveform::Sine,
+            volume: 1.0,
+        };
+        let out = play(&layer, 4.0);
+        let single = ToneLayer {
+            mode: ToneMode::Binaural,
+            ..layer
+        };
+        let single = rms(&channel(&play(&single, 4.0), 0));
+        for (ear, pitches, absent) in [
+            (0, [200.0, 204.0, 208.0], 212.0),
+            (1, [204.0, 208.0, 212.0], 200.0),
+        ] {
+            let sound = channel(&out, ear);
+            let levels = pitches.map(|hz| level_at(&sound, hz));
+            for level in levels {
+                assert!((level / levels[1] - 1.0).abs() < 0.1, "{levels:?}");
+                assert!(level > 20.0 * level_at(&sound, absent));
+            }
+            let loudness = rms(&sound) / single;
+            assert!((0.7..0.8).contains(&loudness), "{loudness}");
+        }
+    }
+
+    #[test]
+    fn circling_reaches_each_ear_first_in_turn() {
+        let layer = ToneLayer {
+            hz: 300.0,
+            beat_hz: 1.0,
+            mode: ToneMode::Circling,
+            waveform: Waveform::Sine,
+            volume: 1.0,
+        };
+        let out = play(&layer, 3.0);
+        // How many samples the right ear is behind the left one.
+        let behind = |second: f32| {
+            let at = (second * SR) as usize;
+            let alike = |lag: i32| -> f32 {
+                (at..at + 1_600)
+                    .map(|i| out[i][0] * out[(i as i32 + lag) as usize][1])
+                    .sum()
+            };
+            (-60..=60)
+                .max_by(|a, b| alike(*a).total_cmp(&alike(*b)))
+                .unwrap()
+        };
+        assert!((25..=35).contains(&behind(1.235)), "{}", behind(1.235));
+        assert!((-35..=-25).contains(&behind(1.735)), "{}", behind(1.735));
+        assert!(behind(1.985).abs() <= 6, "{}", behind(1.985));
+        let (l, r) = (rms(&channel(&out, 0)), rms(&channel(&out, 1)));
+        assert!((l / r - 1.0).abs() < 0.02, "both ears are equally loud");
+    }
+
+    #[test]
+    fn switching_between_kinds_of_beat_never_clicks() {
+        let mut layer = ToneLayer {
+            hz: 100.0,
+            beat_hz: 2.0,
+            waveform: Waveform::Sine,
+            volume: 1.0,
+            ..Default::default()
+        };
+        let modes = [
+            ToneMode::Circling,
+            ToneMode::Layered,
+            ToneMode::Binaural,
+            ToneMode::Circling,
+            ToneMode::Pulse,
+        ];
+        let mut tone = Tone::default();
+        let mut last = [0.0f32; 2];
+        for i in 0..5 * 7_000 {
+            layer.mode = modes[i / 7_000];
+            let s = tone.step(&layer);
+            for ear in 0..2 {
+                assert!((s[ear] - last[ear]).abs() < 0.03, "{:?}", layer.mode);
+            }
+            last = s;
+        }
     }
 
     #[test]

@@ -37,6 +37,13 @@ is on the computer: `winget install Gyan.FFmpeg`.
 for example from a relaxed pulse to a slow one, or from rain to ocean. The words
 can also start clear and then sink under the sound.
 
+**A whole night**, under Sound journey: 8 hours that sink and rise in waves of about
+90 minutes, like sleep does, and get livelier in the last five minutes.
+
+**Layered and Circling**, next to the other tones: Layered plays three close pitches
+in each ear that beat softly together. Circling moves the tone around your head.
+"Moving noise", under ambience, drifts from ear to ear. All three need headphones.
+
 **Natural voices**, on the Words tab: 13 English voices that sound more like a
 person. They are an optional download (57 or 158 MB). After that they work without
 the internet, and your words never leave the computer.
@@ -70,6 +77,8 @@ become a movie.
 - The brain does follow a picture that pulses. Pulsing light with sound has lifted
   people's mood in a study of 262 people, and small studies hint at better sleep. A
   pulse as soft as the one in Undertone has not been tested for that.
+- Whether the brain follows beating tones is not settled: in a review of 14 studies,
+  5 supported it and 8 did not. Keep the volume low, and do not listen while driving.
 - Matching a color to a tone is a playful idea, not a proven effect.
 - Words never flash more than twice a second. The color frequency changes the
   brightness by less than half of what counts as a flash, and never touches red.

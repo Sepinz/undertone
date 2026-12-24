@@ -158,6 +158,8 @@ impl App {
             voice_line(&painter, &self.levels, rect, y, held);
             let text = if words.silent {
                 "Your words, too high to hear".to_owned()
+            } else if self.at_journey_end && self.project.is_night() {
+                format!("Your words in deep sleep, {depth:.0} dB under")
             } else if self.at_journey_end && self.project.journey.is_some() {
                 format!("Your words at the end, {depth:.0} dB under")
             } else {

@@ -118,8 +118,14 @@ impl App {
             }
         }
         let kinds: Vec<AmbienceKind> = AmbienceKind::BUILT_IN.into_iter().collect();
-        let width = (ui.available_width() - 8.0) / 2.0;
+        let full = ui.available_width();
         for pair in kinds.chunks(2) {
+            // The last one fills its row when it is alone.
+            let width = if pair.len() == 2 {
+                (full - 8.0) / 2.0
+            } else {
+                full
+            };
             ui.horizontal(|ui| {
                 for kind in pair {
                     self.tile(ui, kind, width);
@@ -222,6 +228,8 @@ fn tone_card(ui: &mut Ui, tone: &mut ToneLayer) -> bool {
             (ToneMode::Steady, "Steady"),
             (ToneMode::Binaural, "Binaural"),
             (ToneMode::Pulse, "Pulsing"),
+            (ToneMode::Layered, "Layered"),
+            (ToneMode::Circling, "Circling"),
         ],
     );
     if tone.mode != ToneMode::Steady {
@@ -266,6 +274,8 @@ fn beat_row(ui: &mut Ui, tone: &mut ToneLayer) {
     });
     ui.label(soft(match tone.mode {
         ToneMode::Binaural => "Each ear gets its own pitch. Only works with headphones.",
-        _ => "The tone swells in and out. Works on speakers too.",
+        ToneMode::Layered => "Three pitches in each ear. Best with headphones.",
+        ToneMode::Circling => "Moves around your head. Only works with headphones.",
+        ToneMode::Steady | ToneMode::Pulse => "The tone swells in and out. Works on speakers too.",
     }));
 }

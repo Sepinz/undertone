@@ -254,7 +254,7 @@ pub fn fade_gain(frame: u64, total: u64, fade_seconds: f32) -> f32 {
 mod tests {
     use super::super::testing::*;
     use super::*;
-    use crate::model::{AmbienceLayer, ToneLayer, Words};
+    use crate::model::{AmbienceLayer, ToneLayer, ToneMode, Words};
 
     fn speech() -> Assets {
         let samples: Vec<f32> = (0..48_000)
@@ -326,25 +326,31 @@ mod tests {
 
     #[test]
     fn everything_at_full_volume_never_clips() {
-        let loud = ToneLayer {
-            volume: 1.0,
-            ..Default::default()
-        };
-        let p = Project {
-            tones: vec![loud; 8],
-            ambience: AmbienceKind::BUILT_IN
-                .map(|kind| AmbienceLayer { kind, volume: 1.0 })
-                .to_vec(),
-            words: Words {
-                depth_db: 0.0,
-                layers: 4,
+        let modes = [ToneMode::Steady, ToneMode::Layered, ToneMode::Circling];
+        for mode in modes {
+            let loud = ToneLayer {
+                volume: 1.0,
+                mode,
                 ..Default::default()
-            },
-            master: 1.0,
-            ..Default::default()
-        };
-        let out = run(&mut Mixer::new(&p, &speech()), 5.0);
-        assert!(out.iter().flatten().all(|s| s.abs() < 0.85));
+            };
+            // Only the first eight sounds play, and the newest is the last.
+            let ambience = AmbienceKind::BUILT_IN.into_iter().rev();
+            let p = Project {
+                tones: vec![loud; 8],
+                ambience: ambience
+                    .map(|kind| AmbienceLayer { kind, volume: 1.0 })
+                    .collect(),
+                words: Words {
+                    depth_db: 0.0,
+                    layers: 4,
+                    ..Default::default()
+                },
+                master: 1.0,
+                ..Default::default()
+            };
+            let out = run(&mut Mixer::new(&p, &speech()), 5.0);
+            assert!(out.iter().flatten().all(|s| s.abs() < 0.85), "{mode:?}");
+        }
     }
 
     #[test]
