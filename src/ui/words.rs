@@ -1,5 +1,6 @@
 //! The Words tab: what is said, and by whom.
 
+use super::text_box::text_box;
 use super::theme::*;
 use super::widgets::{choice, clock, row_label, slider_row};
 use super::{Action, App};
@@ -31,7 +32,8 @@ impl App {
             .max_height(200.0)
             .min_scrolled_height(200.0)
             .show(ui, |ui| {
-                ui.add(
+                text_box(
+                    ui,
                     TextEdit::multiline(&mut self.project.words.text)
                         .hint_text("One sentence per line, for example:\nI am calm\nI sleep deeply")
                         .char_limit(MAX_LINES * MAX_LINE_CHARS)

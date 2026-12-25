@@ -27,6 +27,15 @@ fn press(pos: Pos2, pressed: bool) -> Event {
     }
 }
 
+fn right(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
     Event::Key {
         key,
@@ -46,6 +55,11 @@ impl Tour {
                 Event::PointerMoved(from),
                 press(from, true),
                 press(from, false),
+            ]),
+            "menu" => self.events.extend([
+                Event::PointerMoved(from),
+                right(from, true),
+                right(from, false),
             ]),
             "move" => self.events.push_back(Event::PointerMoved(from)),
             "drag" => {

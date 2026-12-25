@@ -11,6 +11,8 @@ struct Window {
     app: App,
     frame: eframe::Frame,
     session: PathBuf,
+    /// What the last step asked of the real window.
+    commands: Vec<egui::ViewportCommand>,
 }
 
 impl Drop for Window {
@@ -32,6 +34,7 @@ impl Window {
             app,
             frame: eframe::Frame::_new_kittest(),
             session,
+            commands: vec![],
         };
         window.step(vec![]);
         window.step(vec![]);
@@ -48,6 +51,35 @@ impl Window {
         let (app, frame) = (&mut self.app, &mut self.frame);
         let mut output = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
         output.textures_delta.clear();
+        let root = output.viewport_output.remove(&egui::ViewportId::ROOT);
+        self.commands = root.map(|root| root.commands).unwrap_or_default();
+    }
+
+    fn right_click(&mut self, x: f32, y: f32) {
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(x, y),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.step(vec![Event::PointerMoved(pos2(x, y))]);
+        self.step(vec![button(true)]);
+        self.step(vec![button(false)]);
+        self.step(vec![]);
+    }
+
+    /// Clicks, and returns what the release asked of the real window.
+    fn choose(&mut self, x: f32, y: f32) -> Vec<egui::ViewportCommand> {
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(x, y),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.step(vec![Event::PointerMoved(pos2(x, y))]);
+        self.step(vec![button(true)]);
+        self.step(vec![button(false)]);
+        std::mem::take(&mut self.commands)
     }
 
     fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
@@ -471,4 +503,137 @@ fn a_question_about_a_preset_does_not_follow_to_another_project() {
     window.app.asking = Some(Asking::Name(crate::presets::Kind::Start, "Old".into()));
     window.app.start_from(templates().remove(0).2);
     assert!(window.app.asking.is_none());
+}
+
+/// Where the entries of the menu are, from the place of the right-click.
+const COPY: f32 = 63.0;
+const PASTE: f32 = 101.0;
+
+#[test]
+fn copied_text_can_be_pasted_with_the_right_click_menu() {
+    use egui::ViewportCommand::RequestPaste;
+    let mut window = Window::open("paste", templates().remove(1).2);
+    window.app.tab = Tab::Words;
+    window.app.project.words.text = String::new();
+    window.step(vec![]);
+    // Without a click in the field first: the menu itself must be enough.
+    window.right_click(90.0, 170.0);
+    let asked = window.choose(117.0, 170.0 + PASTE);
+    assert!(asked.contains(&RequestPaste), "{asked:?}");
+    window.step(vec![Event::Paste("I am calm\nI sleep".into())]);
+    assert_eq!(window.app.project.words.text, "I am calm\nI sleep");
+}
+
+#[test]
+fn a_right_click_keeps_what_was_selected() {
+    use egui::ViewportCommand::RequestCopy;
+    let mut window = Window::open("copy", templates().remove(1).2);
+    window.app.tab = Tab::Words;
+    window.app.project.words.text = "I breathe slowly".into();
+    window.step(vec![]);
+    window.drag(pos2(20.0, 165.0), pos2(300.0, 165.0));
+    window.right_click(90.0, 170.0);
+    let asked = window.choose(117.0, 170.0 + COPY);
+    assert!(asked.contains(&RequestCopy), "{asked:?}");
+    // What was selected is still selected, so pasting replaces all of it.
+    window.step(vec![Event::Paste("New".into())]);
+    assert_eq!(window.app.project.words.text, "New");
+}
+
+#[test]
+fn copy_is_off_while_nothing_is_selected() {
+    let mut window = Window::open("copy-nothing", templates().remove(1).2);
+    window.app.tab = Tab::Words;
+    window.step(vec![]);
+    window.right_click(90.0, 170.0);
+    let asked = window.choose(117.0, 170.0 + COPY);
+    assert!(!asked.contains(&egui::ViewportCommand::RequestCopy));
+}
+
+#[test]
+fn the_name_of_the_project_takes_pasted_text() {
+    let mut window = Window::open("paste-name", templates().remove(1).2);
+    window.app.project.name = String::new();
+    window.right_click(200.0, 30.0);
+    window.choose(227.0, 30.0 + PASTE);
+    window.step(vec![Event::Paste("Evening\r\n".into())]);
+    assert_eq!(window.app.project.name.trim(), "Evening");
+}
+
+#[test]
+fn pasting_with_the_menu_puts_the_text_where_the_click_was() {
+    let mut window = Window::open("paste-place", templates().remove(1).2);
+    window.app.tab = Tab::Words;
+    window.app.project.words.text = "one\ntwo".into();
+    window.step(vec![]);
+    // The end of the first line.
+    window.right_click(300.0, 165.0);
+    window.choose(327.0, 165.0 + PASTE);
+    window.step(vec![Event::Paste("!".into())]);
+    assert_eq!(window.app.project.words.text, "one!\ntwo");
+}
+
+/// The Words tab with this text, its first line selected and the menu open.
+fn menu_on_first_line(name: &str, text: &str) -> Window {
+    let mut window = Window::open(name, templates().remove(1).2);
+    window.app.tab = Tab::Words;
+    window.app.project.words.text = text.into();
+    window.step(vec![]);
+    window.drag(pos2(20.0, 165.0), pos2(300.0, 165.0));
+    window.right_click(35.0, 165.0);
+    window
+}
+
+#[test]
+fn typing_with_the_menu_open_replaces_the_selection_only_once() {
+    let mut window = menu_on_first_line("menu-typing", "first line\nsecond line");
+    for letter in ["N", "e", "w"] {
+        window.step(vec![Event::Text(letter.into())]);
+    }
+    assert_eq!(window.app.project.words.text, "New\nsecond line");
+}
+
+#[test]
+fn a_click_in_the_text_closes_the_menu_and_moves_the_cursor() {
+    let mut window = menu_on_first_line("menu-leave", "first line\nsecond line");
+    window.click(350.0, 184.0);
+    window.step(vec![Event::Text("!".into())]);
+    assert_eq!(window.app.project.words.text, "first line\nsecond line!");
+}
+
+#[test]
+fn a_right_click_beside_the_selection_moves_the_cursor() {
+    let mut window = menu_on_first_line("menu-beside", "one\ntwo");
+    window.click(350.0, 300.0);
+    window.drag(pos2(20.0, 165.0), pos2(300.0, 165.0));
+    window.right_click(300.0, 184.0);
+    window.choose(327.0, 184.0 + PASTE);
+    window.step(vec![Event::Paste("!".into())]);
+    assert_eq!(window.app.project.words.text, "one\ntwo!");
+}
+
+#[test]
+fn a_name_for_a_preset_can_be_pasted() {
+    use crate::presets::Kind;
+    let mut window = Window::open("paste-preset", templates().remove(1).2);
+    window.app.asking = Some(Asking::Name(Kind::Theme, String::new()));
+    // It takes a few frames to find its place in the middle.
+    for _ in 0..4 {
+        window.step(vec![]);
+    }
+    let field = window.ctx.memory(|m| m.focused()).expect("the name field");
+    let place = window
+        .ctx
+        .read_response(field)
+        .expect("drawn")
+        .rect
+        .center();
+    window.right_click(place.x, place.y);
+    let asked = window.choose(place.x + 27.0, place.y + PASTE);
+    assert!(
+        asked.contains(&egui::ViewportCommand::RequestPaste),
+        "{asked:?}"
+    );
+    window.step(vec![Event::Paste("Morning".into())]);
+    assert!(matches!(&window.app.asking, Some(Asking::Name(_, name)) if name == "Morning"));
 }

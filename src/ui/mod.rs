@@ -15,6 +15,7 @@ mod sound;
 mod stage;
 #[cfg(test)]
 mod tests;
+mod text_box;
 mod theme;
 mod veil;
 mod voices;
@@ -268,7 +269,7 @@ impl App {
                 .char_limit(80)
                 .desired_width(210.0)
                 .margin(vec2(8.0, 6.0));
-            ui.add(name);
+            text_box::text_box(ui, name);
             self.new_from_menu(ui);
             if ui.button("Open…").clicked() {
                 self.action = Some(Action::Open);

@@ -1,5 +1,6 @@
 //! Keeping, using and removing the person's own word themes and presets.
 
+use super::text_box::text_box;
 use super::theme::*;
 use super::widgets::strong_button;
 use super::{Action, App};
@@ -203,7 +204,7 @@ impl App {
             .char_limit(MAX_NAME_CHARS)
             .desired_width(f32::INFINITY)
             .margin(vec2(8.0, 6.0));
-        let field = ui.add(field);
+        let field = text_box(ui, field);
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         // Ready to type at once.
         if ui.memory(|m| m.focused().is_none()) && !entered {
