@@ -59,12 +59,12 @@ pub enum Waveform {
 pub enum ToneMode {
     /// One steady tone.
     Steady,
-    /// Slightly different pitch in each ear.
+    /// The chosen pitch in the left ear, one beat higher in the right.
     Binaural,
     /// The tone itself pulses, no headphones needed.
     Pulse,
     /// Three pitches in each ear, one beat apart. They beat against each other
-    /// within each ear and between the ears.
+    /// within each ear and between the ears. Both have the chosen pitch.
     Layered,
     /// One pitch that reaches the ears at slightly shifting times, as if it
     /// moves around the head.

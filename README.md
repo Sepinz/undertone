@@ -44,7 +44,8 @@ can also start clear and then sink under the sound.
 90 minutes, like sleep does, and get livelier in the last five minutes.
 
 **Layered and Circling**, next to the other tones: Layered plays three close pitches
-in each ear that beat softly together. Circling moves the tone around your head.
+in each ear that beat softly together, with your exact tone in both ears. Circling
+moves the tone around your head.
 "Moving noise", under ambience, drifts from ear to ear. All three need headphones.
 
 **Natural voices**, on the Words tab: 13 English voices that sound more like a

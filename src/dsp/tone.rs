@@ -71,9 +71,10 @@ impl Tone {
         let sr = f64::from(SR);
         let beat = f64::from(layer.beat_hz);
         let base = f64::from(layer.hz);
-        // The beat is split around the chosen pitch, so the middle stays exact.
+        // The left ear keeps the chosen pitch and only the right one moves up.
+        // Layered adds a pitch on each side, so there both ears have it.
         let pitch = match layer.mode {
-            ToneMode::Binaural | ToneMode::Layered => [base - beat / 2.0, base + beat / 2.0],
+            ToneMode::Binaural | ToneMode::Layered => [base, base + beat],
             ToneMode::Steady | ToneMode::Pulse | ToneMode::Circling => [base, base],
         };
         self.beat_phase = (self.beat_phase + beat / sr).fract();
@@ -147,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn binaural_gives_each_ear_its_own_pitch() {
+    fn binaural_keeps_the_chosen_pitch_in_the_left_ear() {
         let layer = ToneLayer {
             hz: 200.0,
             beat_hz: 10.0,
@@ -157,8 +158,8 @@ mod tests {
         };
         let out = play(&layer, 2.0);
         let (l, r) = (channel(&out, 0), channel(&out, 1));
-        assert!(level_at(&l, 195.0) > 50.0 * level_at(&l, 205.0));
-        assert!(level_at(&r, 205.0) > 50.0 * level_at(&r, 195.0));
+        assert!(level_at(&l, 200.0) > 50.0 * level_at(&l, 210.0));
+        assert!(level_at(&r, 210.0) > 50.0 * level_at(&r, 200.0));
     }
 
     #[test]
@@ -178,9 +179,9 @@ mod tests {
     }
 
     #[test]
-    fn layered_gives_each_ear_three_pitches() {
+    fn layered_gives_each_ear_three_pitches_with_the_chosen_one_in_both() {
         let layer = ToneLayer {
-            hz: 206.0,
+            hz: 204.0,
             beat_hz: 4.0,
             mode: ToneMode::Layered,
             waveform: Waveform::Sine,

@@ -273,8 +273,12 @@ fn beat_row(ui: &mut Ui, tone: &mut ToneLayer) {
         });
     });
     ui.label(soft(match tone.mode {
-        ToneMode::Binaural => "Each ear gets its own pitch. Only works with headphones.",
-        ToneMode::Layered => "Three pitches in each ear. Best with headphones.",
+        ToneMode::Binaural => {
+            "Your exact tone in the left ear, a little higher in the right. Needs headphones."
+        }
+        ToneMode::Layered => {
+            "Three pitches in each ear, your exact tone in both. Best with headphones."
+        }
         ToneMode::Circling => "Moves around your head. Only works with headphones.",
         ToneMode::Steady | ToneMode::Pulse => "The tone swells in and out. Works on speakers too.",
     }));
