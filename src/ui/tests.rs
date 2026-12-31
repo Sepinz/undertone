@@ -498,6 +498,31 @@ fn own_themes_and_presets_can_be_kept_used_and_removed() {
 }
 
 #[test]
+fn a_recipe_from_the_guide_is_one_click_away() {
+    const NEW_FROM: (f32, f32) = (415.0, 31.0);
+    let mut window = Window::open("recipe", templates().remove(1).2);
+    window.click(NEW_FROM.0, NEW_FROM.1);
+    window.click(415.0, 256.0);
+    window.step(vec![]);
+    assert_eq!(window.app.project.name, "Healing and rest");
+    assert_eq!(window.app.project.tones[0].hz, 285.0);
+
+    window.click(NEW_FROM.0, NEW_FROM.1);
+    window.click(415.0, 484.0);
+    window.click(640.0, 484.0);
+    window.step(vec![]);
+    assert_eq!(window.app.project.name, "Root chakra");
+
+    // Work that was never saved is asked about first.
+    window.app.project.words.text = "My own words".into();
+    window.step(vec![]);
+    window.app.action = Some(Action::New("Third eye"));
+    window.step(vec![]);
+    assert!(window.app.leaving.is_some());
+    assert_eq!(window.app.project.words.text, "My own words");
+}
+
+#[test]
 fn a_question_about_a_preset_does_not_follow_to_another_project() {
     let mut window = Window::open("asking", templates().remove(1).2);
     window.app.asking = Some(Asking::Name(crate::presets::Kind::Start, "Old".into()));

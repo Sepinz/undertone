@@ -4,9 +4,8 @@ use super::closing::Leaving;
 use super::{Action, App};
 use crate::audio::recorder::Recorder;
 use crate::export::Running;
-use crate::model::{
-    AmbienceKind, AmbienceLayer, Backdrop, MAX_LAYERS, Project, VoiceSource, templates,
-};
+use crate::model::{AmbienceKind, AmbienceLayer, Backdrop, MAX_LAYERS, Project, VoiceSource};
+use crate::practices::all_starts;
 use crate::store;
 use eframe::egui::{Context, Ui};
 use rfd::FileDialog;
@@ -33,8 +32,8 @@ impl App {
         }
         let dialog = FileDialog::new().set_parent(frame);
         match action {
-            Action::New(i) => {
-                if let Some((_, _, project)) = templates().into_iter().nth(i) {
+            Action::New(name) => {
+                if let Some((_, _, project)) = all_starts().find(|start| start.0 == name) {
                     self.leave_for(Leaving::New(Box::new(project)), ctx);
                 }
             }

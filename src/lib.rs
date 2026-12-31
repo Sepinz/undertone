@@ -11,6 +11,7 @@ pub mod model;
 pub mod natural;
 pub mod night;
 pub mod phrases;
+pub mod practices;
 pub mod prepare;
 pub mod presets;
 pub mod settings;

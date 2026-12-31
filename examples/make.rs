@@ -3,14 +3,14 @@
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use undertone::{export::Export, model::templates, prepare::prepare_now, store};
+use undertone::{export::Export, practices::all_starts, prepare::prepare_now, store};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [from, to] = args.as_slice() else {
         anyhow::bail!("use: make <project or template> <file to write>");
     };
-    let built_in = templates().into_iter().find(|(name, _, _)| name == from);
+    let built_in = all_starts().find(|(name, _, _)| name == from);
     let project = match built_in {
         Some((_, _, project)) => project,
         None => store::open(Path::new(from))?.0,

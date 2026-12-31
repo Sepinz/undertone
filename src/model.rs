@@ -567,8 +567,11 @@ impl Project {
     }
 }
 
+/// A name, what it is, and the project itself.
+pub type Start = (&'static str, &'static str, Project);
+
 /// Ready-made starting points.
-pub fn templates() -> Vec<(&'static str, &'static str, Project)> {
+pub fn templates() -> Vec<Start> {
     let tone = |hz, mode, beat_hz, volume| ToneLayer {
         hz,
         mode,

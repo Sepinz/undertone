@@ -25,7 +25,10 @@ mod words;
 use crate::audio::{player::Player, recorder::Recorder};
 use crate::dsp::mixer::{Assets, Levels};
 use crate::export::Running;
-use crate::model::{Project, templates};
+use crate::model::Project;
+#[cfg(test)]
+use crate::model::templates;
+use crate::practices::all_starts;
 use crate::prepare::{Needs, Preparer};
 use crate::presets::Presets;
 use crate::settings::Settings;
@@ -61,7 +64,8 @@ enum Tab {
 /// Things that need the window itself, done after the frame is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    New(usize),
+    /// From the ready-made one with this name.
+    New(&'static str),
     NewFromOwn(usize),
     Open,
     Save,
@@ -161,10 +165,8 @@ impl App {
             woken();
         });
         // Work brought back from last time may never have been saved to a file.
-        let untouched = project == Project::default()
-            || templates()
-                .iter()
-                .any(|(_, _, template)| *template == project);
+        let untouched =
+            project == Project::default() || all_starts().any(|(_, _, start)| start == project);
         let saved = (session.is_none() || untouched).then(|| project.clone());
         Self {
             player: Player::new(&project),

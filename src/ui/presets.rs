@@ -4,8 +4,9 @@ use super::text_box::text_box;
 use super::theme::*;
 use super::widgets::strong_button;
 use super::{Action, App};
-use crate::model::templates;
+use crate::model::{Start, templates};
 use crate::phrases::{self, THEMES};
+use crate::practices::{chakras, practices};
 use crate::presets::{self, Kind, MAX_NAME_CHARS, Presets};
 use anyhow::Context as _;
 use eframe::egui::{
@@ -110,9 +111,17 @@ impl App {
             }
             None => {}
         }
-        for (i, (name, about, _)) in templates().iter().enumerate() {
+        self.starts(ui, &templates());
+        ui.separator();
+        ui.label(soft("From the guide"));
+        self.starts(ui, &practices());
+        ui.menu_button("One chakra", |ui| self.starts(ui, &chakras()));
+    }
+
+    fn starts(&mut self, ui: &mut Ui, starts: &[Start]) {
+        for (name, about, _) in starts {
             if ui.button(*name).on_hover_text(*about).clicked() {
-                self.action = Some(Action::New(i));
+                self.action = Some(Action::New(name));
                 ui.close();
             }
         }

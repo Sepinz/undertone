@@ -3,6 +3,10 @@
 A practice guide for calm, sleep, healing, the chakras, the third eye and
 out-of-body experiences. Every recipe uses names you can see in the app.
 
+**The quick way:** press **New from…** and choose a recipe under **From the guide**.
+Everything is set for you, and you can still change it. The tables below show what is in
+each one.
+
 **Jump to:** [The basics](#the-basics) ·
 [Healing and rest](#healing-and-rest) ·
 [Centering the chakras](#centering-the-chakras) ·
@@ -92,6 +96,8 @@ Many recipes below use one. It lets the sound change slowly while you listen.
 The aim is to bring the body out of stress, so it can rest and recover. This also
 helps many people to cope with pain and worry.
 
+One click: **New from…**, **Healing and rest**.
+
 **Sound tab**
 
 | Setting | Choose |
@@ -144,7 +150,8 @@ one has a tone, a syllable (a *bija*) and a theme.
 
 ### The full round, 21 minutes
 
-This one slides slowly from the root to the crown.
+This one slides slowly from the root to the crown. One click: **New from…**, **Chakra
+round**. Or by hand:
 
 1. **Sound tab:** one tone at 396 Hz, **Steady**, **Singing bowl**, volume about 20%.
 2. Add a second tone at 136.1 Hz Om, **Steady**, **Warm**, about 25%. This is the floor
@@ -167,19 +174,21 @@ chest and head.
 ### When one chakra needs attention
 
 Use its own tone, color, sentence and syllable for 10 to 15 minutes a day, for a week.
-Keep the 136.1 Hz Om under it. Save one preset for each chakra, and you have the whole
-set ready.
+Keep the 136.1 Hz Om under it. They are all ready under **New from…**, **One chakra**.
 
 ### To feel centered again
 
 If you feel light, restless or "too much in the head", go back down: 396 Hz or 136.1 Hz,
-**Brown noise**, LAM, feet on the floor, 10 minutes. Then eat something and go for a
+**Brown noise**, LAM, feet on the floor, 10 minutes. One click: **New from…**,
+**Centered again**. Then eat something and go for a
 walk. Many teachers always end this way.
 
 ## Opening the third eye
 
 This is a practice of steady attention and inner pictures. The traditional place is
 between the eyebrows, and the traditional sound is OM.
+
+One click: **New from…**, **Third eye**.
 
 **Sound tab**
 
@@ -229,6 +238,9 @@ sleep, so the skill is simple to say and takes time to learn: **let the body fal
 while the mind stays awake.** Give it several weeks.
 
 ### Make two sounds
+
+Both are ready under **New from…**: **Out of body, the way down** and **Out of body, the
+quiet one**. They are set to export as M4A.
 
 **A. The way down, 30 minutes**
 

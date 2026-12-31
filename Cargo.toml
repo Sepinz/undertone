@@ -1,6 +1,6 @@
 [package]
 name = "undertone"
-version = "1.5.2"
+version = "1.6.0"
 edition = "2024"
 description = "Make your own subliminal audio and video"
 
